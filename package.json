@@ -1,0 +1,21 @@
+{
+  "name": "tomato-monorepo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tomato customer food delivery platform (React + Vite frontend, Express + MongoDB + MySQL backend)",
+  "scripts": {
+    "dev:frontend": "npm --prefix frontend run dev",
+    "dev:backend": "npm --prefix backend run dev",
+    "build:frontend": "npm --prefix frontend run build",
+    "start:backend": "npm --prefix backend start",
+    "test:mongodb": "npm --prefix backend run test:mongodb",
+    "test:mysql": "npm --prefix backend run test:mysql",
+    "test:auth": "npm --prefix backend run test:auth",
+    "test:restaurants-stage2": "npm --prefix backend run test:restaurants-stage2",
+    "test:menu-stage3": "npm --prefix backend run test:menu-stage3",
+    "test:discovery-stage4": "npm --prefix backend run test:discovery-stage4",
+    "test:orders-stage1": "npm --prefix backend run test:orders-stage1",
+    "prisma:generate": "npm --prefix backend run prisma:generate",
+    "prisma:validate": "npm --prefix backend run prisma:validate"
+  }
+}

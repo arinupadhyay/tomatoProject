@@ -1,0 +1,572 @@
+// Prisma schema for Tomato Live's authoritative transactional MySQL database.
+//
+// Architectural boundary:
+// - MySQL (Prisma): users, roles, restaurants (transactional anchor + pickup point),
+//   rider profiles & capacity, customer addresses, orders, items, dispatch offers,
+//   assignments, payments, and idempotency records.
+// - Redis (ioredis + BullMQ): latest moving rider GPS, GEO nearest-rider queries,
+//   60s heartbeat/online TTL, short-lived dispatch locks, 30s offer timeout queues.
+// - MongoDB (Mongoose): restaurant catalogues/menus/reviews, rider GPS history trails,
+//   and append-only order events.
+//
+// Do NOT store high-frequency (5s) rider GPS pings in MySQL.
+// Prisma stores DateTime values in UTC; DateTime(3) preserves millisecond precision.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider          = "mysql"
+  url               = env("DATABASE_URL")
+  shadowDatabaseUrl = env("SHADOW_DATABASE_URL")
+}
+
+// ---------------------------------------------------------------------------
+// Enums
+// ---------------------------------------------------------------------------
+
+enum RoleType {
+  CUSTOMER
+  RIDER
+  RESTAURANT_OWNER
+  ADMIN
+}
+
+enum VehicleType {
+  BICYCLE
+  SCOOTER
+  MOTORBIKE
+  CAR
+}
+
+enum RiderAvailability {
+  OFFLINE
+  AVAILABLE
+  BUSY
+  SUSPENDED
+}
+
+enum OrderStatus {
+  PENDING_PAYMENT
+  CONFIRMED
+  PREPARING
+  READY_FOR_PICKUP
+  SEARCHING_RIDER
+  RIDER_ASSIGNED
+  PICKED_UP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+  FAILED
+}
+
+enum DeliveryOfferStatus {
+  PENDING
+  ACCEPTED
+  REJECTED
+  EXPIRED
+  CANCELLED
+}
+
+enum DeliveryAssignmentStatus {
+  ASSIGNED
+  EN_ROUTE_TO_PICKUP
+  PICKED_UP
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+  FAILED
+  REASSIGNED
+}
+
+enum PaymentMethod {
+  CARD
+  UPI
+  WALLET
+  CASH_ON_DELIVERY
+  NET_BANKING
+}
+
+enum PaymentStatus {
+  PENDING
+  AUTHORIZED
+  CAPTURED
+  FAILED
+  REFUNDED
+  PARTIALLY_REFUNDED
+}
+
+enum IdempotencyStatus {
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum RestaurantVerificationStatus {
+  PENDING_REVIEW
+  APPROVED
+  REJECTED
+  SUSPENDED
+}
+
+enum RestaurantStaffRole {
+  MANAGER
+  MENU_EDITOR
+  ORDER_OPERATOR
+}
+
+enum CatalogSyncStatus {
+  PENDING
+  SYNCED
+  FAILED
+}
+
+enum RefundRequestType {
+  REFUND
+  VOID_RELEASE
+}
+
+enum RefundRequestStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  EXHAUSTED
+}
+
+// ---------------------------------------------------------------------------
+// Users, Roles, Restaurants & Rider Profiles
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String   @id @default(uuid()) @db.Char(36)
+  email        String   @unique @db.VarChar(255)
+  phone        String   @unique @db.VarChar(20)
+  fullName     String   @db.VarChar(120)
+  passwordHash String   @db.VarChar(255)
+  isActive     Boolean  @default(true)
+  createdAt    DateTime @default(now()) @db.DateTime(3)
+  updatedAt    DateTime @updatedAt @db.DateTime(3)
+
+  roles               UserRole[]
+  addresses           CustomerAddress[]
+  orders              Order[]
+  ownedRestaurants    Restaurant[]      @relation("RestaurantOwner")
+  verifiedRestaurants Restaurant[]      @relation("RestaurantVerifier")
+  restaurantStaff     RestaurantStaff[] @relation("RestaurantStaffMember")
+  invitedStaff        RestaurantStaff[] @relation("RestaurantStaffInviter")
+  riderProfile        RiderProfile?
+  idempotencyRecords  IdempotencyRecord[]
+
+  @@index([isActive])
+  @@map("users")
+}
+
+model UserRole {
+  id         String   @id @default(uuid()) @db.Char(36)
+  userId     String   @db.Char(36)
+  role       RoleType
+  assignedAt DateTime @default(now()) @db.DateTime(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  // Prevents assigning the same role twice while allowing multiple roles per user.
+  @@unique([userId, role])
+  @@index([role])
+  @@map("user_roles")
+}
+
+model Restaurant {
+  id                 String                       @id @default(uuid()) @db.Char(36)
+  ownerId            String?                      @db.Char(36)
+  // Optional reference to the restaurant's rich catalogue document in MongoDB.
+  mongoCatalogId     String?                      @unique @db.VarChar(64)
+  name               String                       @db.VarChar(160)
+  slug               String                       @unique @db.VarChar(180)
+  phone              String?                      @db.VarChar(20)
+  addressLine        String                       @db.VarChar(255)
+  city               String                       @db.VarChar(80)
+  // Static pickup coordinates only (not live rider GPS).
+  latitude           Decimal                      @db.Decimal(9, 6)
+  longitude          Decimal                      @db.Decimal(9, 6)
+  // Fail-closed defaults: restaurants are inactive and closed until verified and opened.
+  isOpen             Boolean                      @default(false)
+  isActive           Boolean                      @default(false)
+  verificationStatus RestaurantVerificationStatus @default(PENDING_REVIEW)
+  verifiedAt         DateTime?                    @db.DateTime(3)
+  verifiedByUserId   String?                      @db.Char(36)
+  rejectionReason    String?                      @db.VarChar(255)
+  temporaryClosedUntil DateTime?                  @db.DateTime(3)
+  closureReason      String?                      @db.VarChar(255)
+  // Cross-database catalog synchronization state for idempotent retries/reconciliation.
+  catalogSyncStatus  CatalogSyncStatus            @default(PENDING)
+  catalogSyncAttempts Int                         @default(0)
+  catalogSyncError   String?                      @db.VarChar(255)
+  catalogSyncedAt    DateTime?                    @db.DateTime(3)
+  avgPrepTimeMin     Int                          @default(20)
+  createdAt          DateTime                     @default(now()) @db.DateTime(3)
+  updatedAt          DateTime                     @updatedAt @db.DateTime(3)
+
+  owner      User?             @relation("RestaurantOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  verifiedBy User?             @relation("RestaurantVerifier", fields: [verifiedByUserId], references: [id], onDelete: SetNull)
+  staff      RestaurantStaff[]
+  orders     Order[]
+
+  @@index([city, isOpen, isActive])
+  @@index([verificationStatus, isActive])
+  @@index([catalogSyncStatus, updatedAt])
+  @@index([ownerId])
+  @@map("restaurants")
+}
+
+model RestaurantStaff {
+  id              String              @id @default(uuid()) @db.Char(36)
+  restaurantId    String              @db.Char(36)
+  userId          String              @db.Char(36)
+  staffRole       RestaurantStaffRole
+  isActive        Boolean             @default(true)
+  invitedByUserId String?             @db.Char(36)
+  createdAt       DateTime            @default(now()) @db.DateTime(3)
+  updatedAt       DateTime            @updatedAt @db.DateTime(3)
+
+  restaurant Restaurant @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  user       User       @relation("RestaurantStaffMember", fields: [userId], references: [id], onDelete: Cascade)
+  invitedBy  User?      @relation("RestaurantStaffInviter", fields: [invitedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([restaurantId, userId])
+  @@index([userId, isActive])
+  @@index([restaurantId, staffRole, isActive])
+  @@map("restaurant_staff")
+}
+
+model RiderProfile {
+  id               String            @id @default(uuid()) @db.Char(36)
+  userId           String            @unique @db.Char(36)
+  vehicleType      VehicleType
+  vehicleNumber    String?           @db.VarChar(32)
+  // Durable availability state; Redis holds the real-time 60s heartbeat TTL.
+  availability     RiderAvailability @default(OFFLINE)
+  // Enforced inside transactions: increment activeOrderCount only when < maxCapacity.
+  maxCapacity      Int               @default(1)
+  activeOrderCount Int               @default(0)
+  // Updated periodically on state transitions/sync, NOT on every 5-second GPS ping.
+  lastSeenAt       DateTime?         @db.DateTime(3)
+  isVerified       Boolean           @default(false)
+  createdAt        DateTime          @default(now()) @db.DateTime(3)
+  updatedAt        DateTime          @updatedAt @db.DateTime(3)
+
+  user        User                 @relation(fields: [userId], references: [id], onDelete: Cascade)
+  offers      DeliveryOffer[]
+  assignments DeliveryAssignment[]
+
+  @@index([availability, isVerified])
+  @@map("rider_profiles")
+}
+
+model CustomerAddress {
+  id            String   @id @default(uuid()) @db.Char(36)
+  userId        String   @db.Char(36)
+  label         String   @db.VarChar(60)
+  recipientName String?  @db.VarChar(120)
+  phone         String?  @db.VarChar(20)
+  addressLine1  String   @db.VarChar(255)
+  addressLine2  String?  @db.VarChar(255)
+  city          String   @db.VarChar(80)
+  state         String   @db.VarChar(80)
+  postalCode    String   @db.VarChar(20)
+  latitude      Decimal  @db.Decimal(9, 6)
+  longitude     Decimal  @db.Decimal(9, 6)
+  isDefault     Boolean  @default(false)
+  createdAt     DateTime @default(now()) @db.DateTime(3)
+  updatedAt     DateTime @updatedAt @db.DateTime(3)
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@index([userId, isDefault])
+  @@map("customer_addresses")
+}
+
+// ---------------------------------------------------------------------------
+// Orders & Line Items
+// ---------------------------------------------------------------------------
+
+model Order {
+  id                String      @id @default(uuid()) @db.Char(36)
+  orderNumber       String      @unique @db.VarChar(32)
+  customerId        String      @db.Char(36)
+  restaurantId      String      @db.Char(36)
+  // Nullable + SetNull preserves order history if a customer deletes a saved address.
+  deliveryAddressId String?     @db.Char(36)
+
+  // Immutable delivery destination snapshot captured when the order is placed.
+  deliveryAddressSnapshot String  @db.VarChar(500)
+  deliveryLat             Decimal @db.Decimal(9, 6)
+  deliveryLng             Decimal @db.Decimal(9, 6)
+
+  status OrderStatus @default(PENDING_PAYMENT)
+
+  // Exact monetary storage (never Float/Double).
+  subtotalAmount  Decimal @db.Decimal(10, 2)
+  deliveryFee     Decimal @db.Decimal(10, 2)
+  platformFee     Decimal @default(0) @db.Decimal(10, 2)
+  taxAmount       Decimal @db.Decimal(10, 2)
+  discountAmount  Decimal @default(0) @db.Decimal(10, 2)
+  totalAmount     Decimal @db.Decimal(10, 2)
+  cancellationFee Decimal @default(0) @db.Decimal(10, 2)
+  currency        String  @default("INR") @db.Char(3)
+
+  // Optimistic concurrency guard for safe status transitions.
+  version Int @default(1)
+
+  placedAt            DateTime  @default(now()) @db.DateTime(3)
+  confirmedAt         DateTime? @db.DateTime(3)
+  preparingAt         DateTime? @db.DateTime(3)
+  readyAt             DateTime? @db.DateTime(3)
+  assignedAt          DateTime? @db.DateTime(3)
+  pickedUpAt          DateTime? @db.DateTime(3)
+  deliveredAt         DateTime? @db.DateTime(3)
+  cancelledAt         DateTime? @db.DateTime(3)
+  estimatedDeliveryAt DateTime? @db.DateTime(3)
+
+  cancelledByUserId  String?  @db.Char(36)
+  cancelledByRole    String?  @db.VarChar(32)
+  cancellationReason String?  @db.VarChar(255)
+  notes              String?  @db.VarChar(500)
+  createdAt          DateTime @default(now()) @db.DateTime(3)
+  updatedAt          DateTime @updatedAt @db.DateTime(3)
+
+  customer        User                 @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  restaurant      Restaurant           @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  deliveryAddress CustomerAddress?     @relation(fields: [deliveryAddressId], references: [id], onDelete: SetNull)
+  items           OrderItem[]
+  offers          DeliveryOffer[]
+  assignments     DeliveryAssignment[]
+  payments        Payment[]
+  statusHistory   OrderStatusHistory[]
+  refundRequests  RefundRequest[]
+
+  @@index([customerId, createdAt])
+  @@index([restaurantId, createdAt])
+  @@index([restaurantId, status, createdAt])
+  @@index([status, createdAt])
+  @@map("orders")
+}
+
+model OrderItem {
+  id                 String   @id @default(uuid()) @db.Char(36)
+  orderId            String   @db.Char(36)
+  // Optional reference to the dish document in MongoDB (prices below are immutable snapshots).
+  menuItemRef        String?  @db.VarChar(64)
+  itemName           String   @db.VarChar(180)
+  variantId          String?  @db.VarChar(64)
+  variantName        String?  @db.VarChar(80)
+  quantity           Int
+  unitPrice          Decimal  @db.Decimal(10, 2)
+  unitDiscount       Decimal  @default(0) @db.Decimal(10, 2)
+  lineTotal          Decimal  @db.Decimal(10, 2)
+  customizationsJson Json?
+  createdAt          DateTime @default(now()) @db.DateTime(3)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+// ---------------------------------------------------------------------------
+// Dispatch Offers & Assignments
+// ---------------------------------------------------------------------------
+
+model DeliveryOffer {
+  id              String              @id @default(uuid()) @db.Char(36)
+  orderId         String              @db.Char(36)
+  riderProfileId  String              @db.Char(36)
+
+  // MySQL lacks partial unique indexes (WHERE status = 'PENDING').
+  // Set activeOrderKey = orderId while status is PENDING, and NULL once terminal
+  // (ACCEPTED/REJECTED/EXPIRED/CANCELLED). Guarantees at most ONE active offer per order.
+  // Paired with a CHECK constraint in the initial migration SQL.
+  activeOrderKey String? @unique @db.Char(36)
+
+  status          DeliveryOfferStatus @default(PENDING)
+  attemptNumber   Int                 @default(1)
+  distanceMeters  Int?
+  offeredAt       DateTime            @default(now()) @db.DateTime(3)
+  // Set to offeredAt + 30 seconds by dispatch service.
+  expiresAt       DateTime            @db.DateTime(3)
+  respondedAt     DateTime?           @db.DateTime(3)
+  rejectionReason String?             @db.VarChar(255)
+  createdAt       DateTime            @default(now()) @db.DateTime(3)
+  updatedAt       DateTime            @updatedAt @db.DateTime(3)
+
+  // onUpdate: Restrict keeps orderId compatible with MySQL 8 CHECK constraints.
+  order        Order               @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  riderProfile RiderProfile        @relation(fields: [riderProfileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  assignment   DeliveryAssignment?
+
+  // Target for composite FK from DeliveryAssignment so accepted offers match order & rider.
+  @@unique([id, orderId, riderProfileId])
+  @@unique([orderId, riderProfileId, attemptNumber])
+  @@index([status, expiresAt])
+  @@index([orderId, status])
+  @@index([riderProfileId, status, expiresAt])
+  @@map("delivery_offers")
+}
+
+model DeliveryAssignment {
+  id              String                   @id @default(uuid()) @db.Char(36)
+  orderId         String                   @db.Char(36)
+  riderProfileId  String                   @db.Char(36)
+  acceptedOfferId String?                  @unique @db.Char(36)
+
+  // MySQL lacks partial unique indexes (WHERE status = 'ACTIVE').
+  // Set activeOrderKey = orderId while status is active (ASSIGNED..OUT_FOR_DELIVERY),
+  // and set activeOrderKey = NULL once terminal (DELIVERED/CANCELLED/FAILED/REASSIGNED).
+  // MySQL allows multiple NULLs in a UNIQUE index, guaranteeing at most ONE active
+  // assignment per order while preserving complete reassignment history.
+  // Paired with a CHECK constraint in the initial migration SQL.
+  activeOrderKey String? @unique @db.Char(36)
+
+  status             DeliveryAssignmentStatus @default(ASSIGNED)
+  assignedAt         DateTime                 @default(now()) @db.DateTime(3)
+  pickedUpAt         DateTime?                @db.DateTime(3)
+  deliveredAt        DateTime?                @db.DateTime(3)
+  cancelledAt        DateTime?                @db.DateTime(3)
+  cancellationReason String?                  @db.VarChar(255)
+  createdAt          DateTime                 @default(now()) @db.DateTime(3)
+  updatedAt          DateTime                 @updatedAt @db.DateTime(3)
+
+  // onUpdate: Restrict avoids MySQL 8 ERROR 3823 when CHECK constraints reference FK columns.
+  order         Order          @relation(fields: [orderId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  riderProfile  RiderProfile   @relation(fields: [riderProfileId], references: [id], onDelete: Restrict, onUpdate: Restrict)
+  // Composite FK ensures an assignment can only link to an offer for the SAME order and rider.
+  acceptedOffer DeliveryOffer? @relation(fields: [acceptedOfferId, orderId, riderProfileId], references: [id, orderId, riderProfileId], onDelete: Restrict, onUpdate: Restrict)
+
+  @@unique([acceptedOfferId, orderId, riderProfileId])
+  @@index([orderId, assignedAt])
+  @@index([riderProfileId, status])
+  @@index([riderProfileId, assignedAt])
+  @@map("delivery_assignments")
+}
+
+// ---------------------------------------------------------------------------
+// Payments & Idempotency
+// ---------------------------------------------------------------------------
+
+model Payment {
+  id                String        @id @default(uuid()) @db.Char(36)
+  orderId           String        @db.Char(36)
+  amount            Decimal       @db.Decimal(10, 2)
+  // Supports PARTIALLY_REFUNDED and REFUNDED tracking accurately.
+  refundedAmount    Decimal       @default(0) @db.Decimal(10, 2)
+  currency          String        @default("INR") @db.Char(3)
+  method            PaymentMethod
+  status            PaymentStatus @default(PENDING)
+  provider          String        @db.VarChar(50)
+  providerOrderId   String?       @db.VarChar(128)
+  // Scoped per provider so different gateways cannot collide on payment ID formats.
+  providerPaymentId String?       @db.VarChar(128)
+  // Informational reference to the latest/triggering webhook event only (not unique).
+  // True multi-event webhook replay protection is enforced via IdempotencyRecord
+  // with scope = "PAYMENT_WEBHOOK" and idempotencyKey = "${provider}:${eventId}".
+  providerEventId   String?       @db.VarChar(128)
+  failureCode       String?       @db.VarChar(64)
+  failureMessage    String?       @db.VarChar(255)
+  version           Int           @default(1)
+  paidAt            DateTime?     @db.DateTime(3)
+  refundedAt        DateTime?     @db.DateTime(3)
+  createdAt         DateTime      @default(now()) @db.DateTime(3)
+  updatedAt         DateTime      @updatedAt @db.DateTime(3)
+
+  order          Order           @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  refundRequests RefundRequest[]
+
+  @@unique([provider, providerPaymentId])
+  @@index([provider, providerOrderId])
+  @@index([orderId, status])
+  @@index([status, createdAt])
+  @@map("payments")
+}
+
+model RefundRequest {
+  id                  String              @id @default(uuid()) @db.Char(36)
+  orderId             String              @db.Char(36)
+  paymentId           String              @db.Char(36)
+  type                RefundRequestType   @default(REFUND)
+  // Reused on every gateway retry so lost gateway responses never double-refund.
+  idempotencyKey      String              @unique @db.VarChar(191)
+  amount              Decimal             @db.Decimal(10, 2)
+  reason              String              @db.VarChar(255)
+  status              RefundRequestStatus @default(PENDING)
+  providerRefundId    String?             @db.VarChar(128)
+  attempts            Int                 @default(0)
+  maxAttempts         Int                 @default(5)
+  // Lease expiration allows atomic recovery of PROCESSING requests after worker crash.
+  processingExpiresAt DateTime?           @db.DateTime(3)
+  nextRetryAt         DateTime?           @db.DateTime(3)
+  lastError           String?             @db.VarChar(255)
+  processedAt         DateTime?           @db.DateTime(3)
+  createdAt           DateTime            @default(now()) @db.DateTime(3)
+  updatedAt           DateTime            @updatedAt @db.DateTime(3)
+
+  order   Order   @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  payment Payment @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+
+  @@index([status, processingExpiresAt, nextRetryAt])
+  @@index([paymentId, status])
+  @@index([orderId, createdAt])
+  @@map("refund_requests")
+}
+
+model OrderStatusHistory {
+  id                  String       @id @default(uuid()) @db.Char(36)
+  orderId             String       @db.Char(36)
+  fromStatus          OrderStatus?
+  toStatus            OrderStatus
+  actorUserId         String?      @db.Char(36)
+  actorRole           String       @db.VarChar(32)
+  reason              String?      @db.VarChar(255)
+  metadataJson        Json?
+  // Transactional outbox flag for supplementary MongoDB OrderEvent sync.
+  outboxSyncedToMongo Boolean      @default(false)
+  outboxAttempts      Int          @default(0)
+  createdAt           DateTime     @default(now()) @db.DateTime(3)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@index([outboxSyncedToMongo, createdAt])
+  @@map("order_status_history")
+}
+
+model IdempotencyRecord {
+  id                  String            @id @default(uuid()) @db.Char(36)
+  // Examples: "ORDER_CREATE", "PAYMENT_WEBHOOK"
+  scope               String            @db.VarChar(64)
+  // Non-nullable actor scope (e.g., authenticated userId, provider name, or "SYSTEM")
+  // so two customers cannot collide on the same client-generated idempotency key.
+  actorKey            String            @default("SYSTEM") @db.VarChar(64)
+  // Length 191 keeps the composite unique index well within InnoDB utf8mb4 limits (1276/3072 bytes).
+  idempotencyKey      String            @db.VarChar(191)
+  userId              String?           @db.Char(36)
+  // SHA-256 hex digest of the canonical request payload to reject mismatched replays.
+  requestHash         String?           @db.Char(64)
+  status              IdempotencyStatus @default(PROCESSING)
+  // Allows safe recovery of rows left in PROCESSING after a worker/server crash.
+  processingExpiresAt DateTime?         @db.DateTime(3)
+  responseStatus      Int?
+  responseBody        Json?
+  resourceId          String?           @db.VarChar(64)
+  expiresAt           DateTime          @db.DateTime(3)
+  createdAt           DateTime          @default(now()) @db.DateTime(3)
+  updatedAt           DateTime          @updatedAt @db.DateTime(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@unique([scope, actorKey, idempotencyKey])
+  @@index([expiresAt])
+  @@index([userId, createdAt])
+  @@map("idempotency_records")
+}

@@ -1,0 +1,98 @@
+TOMATO LIVE — MILESTONE 2 FINAL VERIFICATION AUDIT (UPDATED)
+==============================================================
+
+Audit Scope: Milestone 2 (Authentication & API Foundation + Targeted Hardening)
+Result     : PASS (all 10 audit items & 8 automated test groups passing)
+
+------------------------------------------------------------------------
+TARGETED IMPROVEMENTS APPLIED
+------------------------------------------------------------------------
+
+1. Preserve activeRole during refresh
+   - backend/src/services/session.service.js:
+     * createSession() stores activeRole on the Redis session hash.
+     * ATOMIC_ROTATE_LUA atomically returns { statusCode, activeRole } on
+       valid refresh rotation, preserving reuse detection & family revocation.
+     * Added updateSessionActiveRole(familyId, userId, activeRole).
+   - backend/src/services/auth.service.js:
+     * registerUser(), loginUser(), and switchUserRole() persist activeRole
+       on the Redis session.
+     * refreshSession() validates stored activeRole against current MySQL
+       UserRole records: preserves if still owned, falls back to CUSTOMER
+       (updating Redis session) if revoked and CUSTOMER is owned, or revokes
+       the session and returns 403 ROLE_REVOKED if no fallback exists.
+
+2. Added missing automated security tests (backend/scripts/test-auth.js)
+   - Step 6: activeRole preservation across refresh, MySQL role-revocation
+     fallback to CUSTOMER, and 403 rejection when no fallback role exists.
+   - Step 7: Expired access JWT (401 TOKEN_EXPIRED), tampered JWT signature
+     (401 INVALID_TOKEN), wrong token-type rejection (refresh token as Bearer,
+     access token as refreshToken -> 401 INVALID_TOKEN), and cross-user
+     session deletion (403 FORBIDDEN).
+   - Step 8: Rate-limiter in-memory fallback when Redis is disconnected
+     (20 x 200 OK followed by 429 RATE_LIMITED, then Redis reconnected).
+
+3. Safe reverse-proxy configuration
+   - backend/src/config/env.js: Added parseTrustProxy(process.env.TRUST_PROXY),
+     defaulting to false and refusing unsafe `true` (falls back to 1 hop).
+     Supports 0/false, positive hop count (e.g. 1), named presets, or IP/CIDR list.
+   - backend/src/app.js: Configured app.set('trust proxy', env.trustProxy).
+   - backend/.env.example: Documented TRUST_PROXY=0 (local) / 1 (single proxy).
+
+------------------------------------------------------------------------
+ITEM-BY-ITEM VERIFICATION
+------------------------------------------------------------------------
+
+1. Registration restrictions (CUSTOMER, RIDER, RESTAURANT_OWNER, ADMIN) : PASS
+   - Files: auth.validator.js (registerSchema), auth.service.js (registerUser)
+   - Evidence: test-auth.js Step 1 (ADMIN/RESTAURANT_OWNER -> 400; CUSTOMER -> 201;
+               RIDER -> 201 unverified).
+
+2. Argon2id password hashing and safe verification                    : PASS
+   - Files: password.js (hashPassword, verifyPassword), auth.service.js
+   - Evidence: test-auth.js Steps 1 & 2 ($argon2id$ hash, no hash in JSON, wrong pw -> 401).
+
+3. Access-token expiry, signature, and token-type validation            : PASS
+   - Files: jwt.js (verifyAccessToken), authenticate.js, errorHandler.js
+   - Evidence: test-auth.js Steps 2 & 7 (expired -> 401 TOKEN_EXPIRED,
+               tampered -> 401 INVALID_TOKEN, refresh-as-access -> 401 INVALID_TOKEN).
+
+4. Refresh-token rotation, atomicity, reuse detection, family revoke    : PASS
+   - Files: session.service.js (ATOMIC_ROTATE_LUA, rotateRefreshSession), auth.service.js
+   - Evidence: test-auth.js Steps 3 & 6 (rotation, concurrent race [200, 401],
+               replay -> 401 TOKEN_REUSE_DETECTED, activeRole preserved/fallback).
+
+5. Multi-device sessions, revocation, and logout                        : PASS
+   - Files: session.service.js, auth.service.js, auth.routes.js
+   - Evidence: test-auth.js Steps 4 & 7 (3 devices, single revoke, revoke-others,
+               cross-user delete -> 403, logout invalidating access token).
+
+6. Role switching against current MySQL UserRole records                : PASS
+   - Files: auth.service.js (switchUserRole)
+   - Evidence: test-auth.js Steps 5 & 6 (owned RIDER -> 200 "Delivery Partner",
+               unowned ADMIN -> 403 ROLE_NOT_ASSIGNED).
+
+7. RBAC and resource-ownership middleware                               : PASS
+   - Files: authorize.js (requireRoles, requireOwnership)
+   - Evidence: test-auth.js Step 5 (CUSTOMER blocked -> 403, RIDER -> 200,
+               non-owner -> 403, owner -> 200, ADMIN bypass -> 200).
+
+8. Zod validation, error handling, and sensitive-data exposure          : PASS
+   - Files: validate.js, errorHandler.js, AppError.js, app.js
+   - Evidence: test-auth.js Steps 1 & 2 (Zod -> 400, P2002 -> 409, helmet headers,
+               no x-powered-by, no secrets/hashes exposed).
+
+9. Redis-backed rate limiting & Redis-unavailable fallback              : PASS
+   - Files: rateLimiter.js (createDistributedStore, apiRateLimiter, authRateLimiter),
+            env.js (trustProxy), app.js
+   - Evidence: Redis-backed persistence verified across runs; test-auth.js Step 8
+               verified in-memory fallback when Redis is disconnected (20x200 -> 429).
+
+10. Test coverage (success, failure, concurrent, fallback)              : PASS
+    - Files: backend/scripts/test-auth.js
+    - Evidence: npm --prefix backend run test:auth -> exit code 0 (all 8 groups passed).
+
+------------------------------------------------------------------------
+BLOCKERS
+------------------------------------------------------------------------
+None. Milestone 2 is complete and verified.

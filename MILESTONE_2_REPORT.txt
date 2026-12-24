@@ -1,0 +1,112 @@
+TOMATO LIVE — MILESTONE 2: AUTHENTICATION & API FOUNDATION REPORT
+===================================================================
+
+1. SUMMARY
+----------
+Milestone 2 has been implemented and verified end-to-end against MySQL (Prisma)
+and Redis (ioredis). No database schema changes were required; the existing
+User, UserRole, and RiderProfile models in backend/prisma/schema.prisma were
+preserved unchanged.
+
+2. DEPENDENCIES INSTALLED (backend/)
+------------------------------------
+- argon2             (Argon2id password hashing: 64 MiB memory, timeCost 3, parallelism 1)
+- jsonwebtoken       (JWT access & refresh token signing/verification)
+- zod                (Strict request body/params/query validation)
+- helmet             (HTTP security headers)
+- express-rate-limit (Distributed API & auth rate limiting backed by ioredis)
+
+3. FILES CREATED
+----------------
+- backend/src/utils/password.js          : Argon2id hash & timing-safe verify helpers
+- backend/src/utils/jwt.js               : Access/refresh JWT sign & verify + duration parser
+- backend/src/services/session.service.js: Redis device sessions, atomic Lua refresh rotation,
+                                           reuse detection (family revocation), access JTI blocklist
+- backend/src/validators/auth.validator.js: Zod schemas for register, login, refresh, switch-role,
+                                            and sessionId param
+- backend/src/services/auth.service.js   : Registration policy, login, refresh, logout, profile,
+                                           MySQL-verified role switching, session management
+- backend/src/controllers/auth.controller.js: Express handlers for /api/auth/*
+- backend/src/routes/auth.routes.js      : Auth routes with rate limiting, validation, & auth guard
+- backend/src/middleware/validate.js     : Generic Zod request validation middleware
+- backend/src/middleware/rateLimiter.js  : Distributed Redis-backed rate limiters (with memory fallback)
+- backend/src/middleware/authenticate.js : Bearer JWT verification, JTI/session revocation & active user checks
+- backend/src/middleware/authorize.js    : requireRoles(...) RBAC & requireOwnership(...) helpers
+- backend/scripts/test-auth.js           : End-to-end Milestone 2 verification suite
+
+4. FILES MODIFIED
+-----------------
+- backend/package.json                   : Added argon2, jsonwebtoken, zod, helmet, express-rate-limit,
+                                           and "test:auth" script
+- package.json                           : Added root "test:auth" convenience script
+- backend/.env.example                   : Added JWT_ACCESS_SECRET, JWT_REFRESH_SECRET,
+                                           JWT_ACCESS_EXPIRES_IN, JWT_REFRESH_EXPIRES_IN
+- backend/src/config/env.js              : Loaded JWT config & safe boolean presence logging
+- backend/src/utils/AppError.js          : Added error code & optional validation details
+- backend/src/middleware/errorHandler.js : Normalized AppError, ZodError, JWT errors, and Prisma
+                                           (P2002/P2025/P2003) without leaking secrets or stacks in prod
+- backend/src/routes/index.js            : Mounted /api/auth routes
+- backend/src/app.js                     : Disabled x-powered-by, enabled helmet, strict CORS headers,
+                                           100kb JSON limit, and distributed apiRateLimiter
+
+5. AUTHENTICATION & SECURITY ARCHITECTURE
+-----------------------------------------
+A. Registration Policy:
+   - CUSTOMER: Open self-registration.
+   - RIDER (displayed as "Delivery Partner" in UI): Self-registration allowed,
+     creates RiderProfile with isVerified = false and availability = OFFLINE.
+   - RESTAURANT_OWNER & ADMIN: Blocked from public self-registration (HTTP 400/403).
+
+B. Refresh-Token Security & Atomic Rotation:
+   - Each login/registration creates an independent device session (familyId) in Redis.
+   - Refresh rotation executes an atomic Redis Lua script (ATOMIC_ROTATE_LUA):
+     1. Verifies session exists and belongs to the expected userId.
+     2. Checks currentJti == presentedJti.
+     3. Marks presentedJti as consumed (auth:rt:used:<jti>) for the remaining TTL.
+     4. Updates session currentJti to newJti.
+     5. If a consumed/stale token is replayed (or loses a concurrent race), the entire
+        token family (auth:session:<familyId>) is immediately deleted and removed from
+        the user's active sessions set (returning 401 TOKEN_REUSE_DETECTED).
+
+C. Multi-Role & Role Switching:
+   - Preserves UserRole table; supports multiple roles per account.
+   - Access tokens carry roles[] and activeRole.
+   - POST /api/auth/switch-role re-queries UserRole in MySQL and denies unowned roles (403).
+   - RIDER remains the internal enum; activeRoleLabel returns "Delivery Partner".
+
+D. Session Management Endpoints:
+   - GET    /api/auth/sessions               : List all active device sessions (marks isCurrent)
+   - DELETE /api/auth/sessions/:sessionId    : Revoke a single owned session
+   - POST   /api/auth/sessions/revoke-others : Revoke all other device sessions
+   - POST   /api/auth/logout                 : Revoke current session + blocklist access JTI
+
+E. RBAC & Resource Ownership:
+   - requireRoles(...allowedRoles) checks req.auth.activeRole.
+   - requireOwnership(resolveOwnerId, { allowAdminBypass: true }) verifies resource
+     ownership against req.auth.userId with optional ADMIN bypass.
+
+6. VERIFICATION RESULTS (npm --prefix backend run test:auth)
+------------------------------------------------------------
+Executed against live MySQL (tomato) and Redis (127.0.0.1:6379):
+[PASS] 1. Registration policy (CUSTOMER open, RIDER unverified, ADMIN/RESTAURANT_OWNER blocked),
+          Argon2id ($argon2id$) hash verification, duplicate email 409 conflict
+[PASS] 2. Login, GET /api/auth/me, helmet headers, x-powered-by disabled, wrong password 401
+[PASS] 3. Refresh token rotation, concurrent refresh race (1 x 200, 1 x 401), replay reuse
+          detection (401 TOKEN_REUSE_DETECTED), and immediate access-token invalidation
+[PASS] 4. Multi-device session tracking, individual revoke, revoke-others, and logout
+[PASS] 5. Multi-role switching verified via MySQL (RIDER -> "Delivery Partner"), unowned role
+          rejection (403), requireRoles RBAC, and requireOwnership + ADMIN bypass
+All test users and Redis test keys were cleaned up automatically in finally.
+
+7. MANUAL ACTION REQUIRED BEFORE RUNNING SERVER
+-----------------------------------------------
+Add these variables to backend/.env (do not commit backend/.env):
+  JWT_ACCESS_SECRET=<strong-random-secret-32+-chars>
+  JWT_REFRESH_SECRET=<different-strong-random-secret-32+-chars>
+  JWT_ACCESS_EXPIRES_IN=15m
+  JWT_REFRESH_EXPIRES_IN=7d
+
+8. COMMANDS
+-----------
+- Run auth test suite : npm run test:auth
+- Start backend       : npm run dev:backend
