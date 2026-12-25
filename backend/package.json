@@ -15,6 +15,12 @@
     "test:menu-stage3": "node scripts/test-menu-stage3.js",
     "test:discovery-stage4": "node scripts/test-discovery-stage4.js",
     "test:orders-stage1": "node scripts/test-orders-stage1.js",
+    "test:orders-stage2": "node scripts/test-orders-stage2.js",
+    "test:orders-stage3": "node scripts/test-orders-stage3.js",
+    "test:routing-stage4b": "node scripts/test-routing-stage4b.js",
+    "test:eta-stage4c1": "node scripts/test-eta-stage4c1.js",
+    "test:routing-worker-stage4c2": "node scripts/test-routing-worker-stage4c2.js",
+    "test:stage4c2b": "node scripts/test-stage4c2b.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate"
   },

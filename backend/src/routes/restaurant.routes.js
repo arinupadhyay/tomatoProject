@@ -25,6 +25,7 @@ import {
 } from '../validators/restaurant.validator.js';
 import { discoverRestaurantsQuerySchema } from '../validators/discovery.validator.js';
 import menuRoutes from './menu.routes.js';
+import restaurantOrderRoutes from './restaurantOrder.routes.js';
 
 const router = Router();
 
@@ -110,5 +111,8 @@ router.delete(
 
 // Stage 3: Restaurant-scoped menu & catalog management
 router.use('/:id', menuRoutes);
+
+// Orders Stage 3: Restaurant-scoped order operations
+router.use('/:id/orders', restaurantOrderRoutes);
 
 export default router;

@@ -1,0 +1,210 @@
+import crypto from 'node:crypto';
+import { env } from '../config/env.js';
+import { AppError } from '../utils/AppError.js';
+import { registerPaymentGateway } from './paymentGateway.interface.js';
+
+/**
+ * Simulated/sandbox payment gateway adapter for local development & testing.
+ * Clearly flagged as `isSimulated: true` and never claims real provider verification.
+ */
+export class MockPaymentGateway {
+  constructor() {
+    this.provider = 'mock_gateway';
+    this.isSimulated = true;
+    this.orders = new Map();
+    this.payments = new Map();
+    this.refundsByIdempotencyKey = new Map();
+  }
+
+  reset() {
+    this.orders.clear();
+    this.payments.clear();
+    this.refundsByIdempotencyKey.clear();
+  }
+
+  async createPaymentOrder({ orderId, orderNumber, amountPaise, currency = 'INR', method, idempotencyKey }) {
+    const existing = [...this.orders.values()].find((o) => o.idempotencyKey === idempotencyKey);
+    if (existing) {
+      return existing;
+    }
+
+    const providerOrderId = `mock_ord_${crypto.randomBytes(8).toString('hex')}`;
+    const record = {
+      provider: this.provider,
+      isSimulated: true,
+      providerOrderId,
+      orderId,
+      orderNumber,
+      amountPaise,
+      currency,
+      method,
+      idempotencyKey,
+      status: 'CREATED',
+      createdAt: new Date().toISOString(),
+    };
+    this.orders.set(providerOrderId, record);
+    return record;
+  }
+
+  async verifyClientPayment({ providerOrderId, providerPaymentId, signature }) {
+    if (!providerOrderId || !providerPaymentId) {
+      throw new AppError('providerOrderId and providerPaymentId are required.', 400, 'INVALID_PAYMENT_VERIFICATION');
+    }
+
+    const secret = env.paymentWebhookSecret;
+    if (!secret) {
+      throw new AppError('Payment verification secret is not configured.', 503, 'PAYMENT_SECRET_NOT_CONFIGURED');
+    }
+
+    const expected = crypto
+      .createHmac('sha256', secret)
+      .update(`${providerOrderId}|${providerPaymentId}`)
+      .digest('hex');
+    if (
+      typeof signature !== 'string' ||
+      signature.length !== expected.length ||
+      !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
+    ) {
+      throw new AppError('Invalid payment verification signature.', 401, 'INVALID_PAYMENT_SIGNATURE');
+    }
+
+    const existing = this.payments.get(providerPaymentId);
+    if (existing && existing.providerOrderId && existing.providerOrderId !== providerOrderId) {
+      throw new AppError('providerPaymentId belongs to a different providerOrderId.', 409, 'PROVIDER_ORDER_MISMATCH');
+    }
+
+    const orderRec = this.orders.get(providerOrderId);
+    const paymentRecord = existing || {
+      provider: this.provider,
+      isSimulated: true,
+      providerOrderId,
+      providerPaymentId,
+      amountPaise: orderRec?.amountPaise ?? null,
+      currency: orderRec?.currency ?? null,
+      status: 'CAPTURED',
+      paidAt: new Date().toISOString(),
+    };
+    this.payments.set(providerPaymentId, paymentRecord);
+    return paymentRecord;
+  }
+
+  async fetchPaymentStatus({ providerOrderId, providerPaymentId }) {
+    if (providerPaymentId && this.payments.has(providerPaymentId)) {
+      return this.payments.get(providerPaymentId);
+    }
+    if (providerOrderId && this.orders.has(providerOrderId)) {
+      return {
+        provider: this.provider,
+        isSimulated: true,
+        providerOrderId,
+        providerPaymentId: providerPaymentId || null,
+        status: 'PENDING',
+      };
+    }
+    throw new AppError('Payment record not found at mock gateway.', 404, 'GATEWAY_PAYMENT_NOT_FOUND');
+  }
+
+  async refundPayment({ providerPaymentId, amountPaise, currency = 'INR', idempotencyKey, reason }) {
+    if (!idempotencyKey) {
+      throw new AppError('Gateway refund idempotencyKey is required.', 400, 'INVALID_REFUND_REQUEST');
+    }
+    if (this.refundsByIdempotencyKey.has(idempotencyKey)) {
+      return this.refundsByIdempotencyKey.get(idempotencyKey);
+    }
+    const result = {
+      provider: this.provider,
+      isSimulated: true,
+      providerRefundId: `mock_rfnd_${crypto.randomBytes(8).toString('hex')}`,
+      providerPaymentId,
+      amountPaise,
+      currency,
+      reason,
+      status: 'SUCCEEDED',
+      processedAt: new Date().toISOString(),
+    };
+    this.refundsByIdempotencyKey.set(idempotencyKey, result);
+    return result;
+  }
+
+  async voidAuthorization({ providerPaymentId, amountPaise, currency = 'INR', idempotencyKey, reason }) {
+    if (!idempotencyKey) {
+      throw new AppError('Gateway void idempotencyKey is required.', 400, 'INVALID_REFUND_REQUEST');
+    }
+    if (this.refundsByIdempotencyKey.has(idempotencyKey)) {
+      return this.refundsByIdempotencyKey.get(idempotencyKey);
+    }
+    const result = {
+      provider: this.provider,
+      isSimulated: true,
+      providerRefundId: `mock_void_${crypto.randomBytes(8).toString('hex')}`,
+      providerPaymentId,
+      amountPaise,
+      currency,
+      reason,
+      status: 'SUCCEEDED',
+      processedAt: new Date().toISOString(),
+    };
+    this.refundsByIdempotencyKey.set(idempotencyKey, result);
+    return result;
+  }
+
+  async fetchRefundStatus({ idempotencyKey }) {
+    if (idempotencyKey && this.refundsByIdempotencyKey.has(idempotencyKey)) {
+      return this.refundsByIdempotencyKey.get(idempotencyKey);
+    }
+    throw new AppError('Refund record not found at mock gateway.', 404, 'GATEWAY_REFUND_NOT_FOUND');
+  }
+
+  verifyAndParseWebhook({ rawBody, headers, secret = env.paymentWebhookSecret }) {
+    if (!secret) {
+      throw new AppError('Webhook secret is not configured.', 503, 'WEBHOOK_SECRET_NOT_CONFIGURED');
+    }
+
+    const sigHeader = headers['x-mock-signature'] || headers['x-webhook-signature'];
+    if (!sigHeader || typeof sigHeader !== 'string') {
+      throw new AppError('Missing webhook signature header.', 401, 'INVALID_WEBHOOK_SIGNATURE');
+    }
+
+    if (!Buffer.isBuffer(rawBody)) {
+      throw new AppError(
+        'Raw request body buffer is required for webhook signature verification.',
+        400,
+        'RAW_BODY_REQUIRED',
+      );
+    }
+
+    const expectedSig = crypto
+      .createHmac('sha256', secret)
+      .update(rawBody)
+      .digest('hex');
+
+    if (
+      sigHeader.length !== expectedSig.length ||
+      !crypto.timingSafeEqual(Buffer.from(sigHeader), Buffer.from(expectedSig))
+    ) {
+      throw new AppError('Invalid webhook signature.', 401, 'INVALID_WEBHOOK_SIGNATURE');
+    }
+
+    const parsed = JSON.parse(rawBody.toString('utf8'));
+    if (!parsed?.eventId || !parsed?.eventType) {
+      throw new AppError('Webhook payload must include eventId and eventType.', 400, 'INVALID_WEBHOOK_PAYLOAD');
+    }
+
+    return {
+      provider: this.provider,
+      isSimulated: true,
+      eventId: String(parsed.eventId),
+      eventType: String(parsed.eventType),
+      providerOrderId: parsed.providerOrderId || null,
+      providerPaymentId: parsed.providerPaymentId || null,
+      amountPaise: parsed.amountPaise ?? null,
+      currency: parsed.currency || null,
+      failureCode: parsed.failureCode || null,
+      failureMessage: parsed.failureMessage || null,
+      raw: parsed,
+    };
+  }
+}
+
+export const mockPaymentGateway = new MockPaymentGateway();
+registerPaymentGateway('mock_gateway', mockPaymentGateway);

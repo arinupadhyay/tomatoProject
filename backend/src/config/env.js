@@ -34,6 +34,50 @@ function parseTrustProxy(rawValue) {
   return val;
 }
 
+function parsePositiveInt(rawValue, fallback) {
+  const val = rawValue?.trim();
+  if (!val || !/^\d+$/.test(val)) {
+    return fallback;
+  }
+  const parsed = Number.parseInt(val, 10);
+  return parsed > 0 ? parsed : fallback;
+}
+
+function parseBoundedInt(rawValue, fallback, { min, max, name }) {
+  const val = rawValue?.trim();
+  if (!val) {
+    return fallback;
+  }
+  if (!/^-?\d+$/.test(val)) {
+    throw new Error(`${name} must be an integer between ${min} and ${max}.`);
+  }
+  const parsed = Number.parseInt(val, 10);
+  if (parsed < min || parsed > max) {
+    throw new Error(`${name} must be between ${min} and ${max} (received ${parsed}).`);
+  }
+  return parsed;
+}
+
+const ALLOWED_ROUTING_PROVIDERS = new Set(['mock_routing', 'google_routes']);
+
+function parseRoutingProvider(rawValue, nodeEnv) {
+  const val = rawValue?.trim();
+  if (!val) {
+    if (nodeEnv === 'production') {
+      throw new Error(
+        'ROUTING_PROVIDER must be explicitly configured in production (NODE_ENV=production).',
+      );
+    }
+    return 'mock_routing';
+  }
+  if (!ALLOWED_ROUTING_PROVIDERS.has(val)) {
+    throw new Error(
+      `Invalid ROUTING_PROVIDER "${val}". Allowed values: ${[...ALLOWED_ROUTING_PROVIDERS].join(', ')}.`,
+    );
+  }
+  return val;
+}
+
 /**
  * Centralised, validated application configuration.
  * Never log or expose secret values such as mongoUri or mysqlUrl.
@@ -50,9 +94,166 @@ export const env = {
   jwtRefreshSecret: process.env.JWT_REFRESH_SECRET?.trim() || '',
   jwtAccessExpiresIn: process.env.JWT_ACCESS_EXPIRES_IN?.trim() || '15m',
   jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN?.trim() || '7d',
+  paymentProvider: process.env.PAYMENT_PROVIDER?.trim() || 'mock_gateway',
+  paymentWebhookSecret: process.env.PAYMENT_WEBHOOK_SECRET?.trim() || '',
+  refundWorkerEnabled: process.env.REFUND_WORKER_ENABLED
+    ? process.env.REFUND_WORKER_ENABLED.trim().toLowerCase() !== 'false'
+    : true,
+  refundWorkerIntervalMs: parsePositiveInt(process.env.REFUND_WORKER_INTERVAL_MS, 5000),
+  refundWorkerBatchSize: parsePositiveInt(process.env.REFUND_WORKER_BATCH_SIZE, 10),
+  routingWorkerEnabled: process.env.ROUTING_WORKER_ENABLED
+    ? process.env.ROUTING_WORKER_ENABLED.trim().toLowerCase() !== 'false'
+    : true,
+  googleMapsApiKey: process.env.GOOGLE_MAPS_API_KEY?.trim() || '',
+  routingProvider: parseRoutingProvider(
+    process.env.ROUTING_PROVIDER,
+    process.env.NODE_ENV || 'development',
+  ),
+  routingAttemptTimeoutMs: parseBoundedInt(process.env.ROUTING_ATTEMPT_TIMEOUT_MS, 2500, {
+    min: 500,
+    max: 15000,
+    name: 'ROUTING_ATTEMPT_TIMEOUT_MS',
+  }),
+  routingMaxInAttemptRetries: parseBoundedInt(process.env.ROUTING_MAX_IN_ATTEMPT_RETRIES, 1, {
+    min: 0,
+    max: 3,
+    name: 'ROUTING_MAX_IN_ATTEMPT_RETRIES',
+  }),
+  routingTrafficCacheTtlSec: parseBoundedInt(process.env.ROUTING_TRAFFIC_CACHE_TTL_SEC, 180, {
+    min: 30,
+    max: 3600,
+    name: 'ROUTING_TRAFFIC_CACHE_TTL_SEC',
+  }),
+  routingStaticCacheTtlSec: parseBoundedInt(process.env.ROUTING_STATIC_CACHE_TTL_SEC, 1800, {
+    min: 60,
+    max: 86400,
+    name: 'ROUTING_STATIC_CACHE_TTL_SEC',
+  }),
+  etaDispatchAllowanceSec: parseBoundedInt(process.env.ETA_DISPATCH_ALLOWANCE_SEC, 300, {
+    min: 0,
+    max: 3600,
+    name: 'ETA_DISPATCH_ALLOWANCE_SEC',
+  }),
+  etaPickupBufferSec: parseBoundedInt(process.env.ETA_PICKUP_BUFFER_SEC, 120, {
+    min: 0,
+    max: 1800,
+    name: 'ETA_PICKUP_BUFFER_SEC',
+  }),
+  etaMinRecalcIntervalSec: parseBoundedInt(process.env.ETA_MIN_RECALC_INTERVAL_SEC, 60, {
+    min: 10,
+    max: 1800,
+    name: 'ETA_MIN_RECALC_INTERVAL_SEC',
+  }),
+  routingJobPollIntervalMs: parseBoundedInt(process.env.ROUTING_JOB_POLL_INTERVAL_MS, 3000, {
+    min: 500,
+    max: 60000,
+    name: 'ROUTING_JOB_POLL_INTERVAL_MS',
+  }),
+  routingJobBatchSize: parseBoundedInt(process.env.ROUTING_JOB_BATCH_SIZE, 10, {
+    min: 1,
+    max: 50,
+    name: 'ROUTING_JOB_BATCH_SIZE',
+  }),
+  routingJobLeaseMs: parseBoundedInt(process.env.ROUTING_JOB_LEASE_MS, 30000, {
+    min: 5000,
+    max: 300000,
+    name: 'ROUTING_JOB_LEASE_MS',
+  }),
 };
 
 export const isProduction = env.nodeEnv === 'production';
+
+const DEFAULT_IN_ATTEMPT_RETRY_BASE_MS = 200;
+const ROUTING_LEASE_SAFETY_OVERHEAD_MS = 2000;
+
+function assertFinitePositiveNumber(value, name) {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+    throw new Error(`${name} must be a finite positive number (received ${String(value)}).`);
+  }
+}
+
+function assertNonNegativeInteger(value, name) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new Error(`${name} must be a non-negative integer (received ${String(value)}).`);
+  }
+}
+
+/**
+ * Computes the minimum safe routing job lease duration based on actual configured
+ * per-attempt timeout, in-attempt retries, exponential retry backoff, and DB overhead.
+ */
+export function computeMinSafeRoutingLeaseMs(config = env) {
+  assertFinitePositiveNumber(config?.routingAttemptTimeoutMs, 'ROUTING_ATTEMPT_TIMEOUT_MS');
+  assertNonNegativeInteger(config?.routingMaxInAttemptRetries, 'ROUTING_MAX_IN_ATTEMPT_RETRIES');
+
+  const retries = config.routingMaxInAttemptRetries;
+  const attempts = retries + 1;
+  let retryBackoffMs = 0;
+  for (let i = 0; i < retries; i += 1) {
+    retryBackoffMs += DEFAULT_IN_ATTEMPT_RETRY_BASE_MS * 2 ** i;
+  }
+  const worstCaseAttemptMs = attempts * config.routingAttemptTimeoutMs + retryBackoffMs;
+  if (!Number.isFinite(worstCaseAttemptMs)) {
+    throw new Error('Computed worst-case routing attempt duration is not finite.');
+  }
+  return {
+    attempts,
+    retryBackoffMs,
+    worstCaseAttemptMs,
+    overheadMs: ROUTING_LEASE_SAFETY_OVERHEAD_MS,
+    minSafeLeaseMs: worstCaseAttemptMs + ROUTING_LEASE_SAFETY_OVERHEAD_MS,
+  };
+}
+
+/**
+ * Validates routing provider configuration and lease/timeout safety at startup.
+ * Rejects mock_routing in production, requires GOOGLE_MAPS_API_KEY when google_routes
+ * is active, and fails fast if ROUTING_JOB_LEASE_MS is invalid or too short for
+ * worst-case attempts. Exact boundary equality (lease === minSafeLeaseMs) is valid.
+ */
+export function validateRoutingConfig(config = env) {
+  const prod = config?.nodeEnv === 'production';
+  if (prod && config.routingProvider === 'mock_routing') {
+    throw new Error(
+      'ROUTING_PROVIDER=mock_routing is forbidden in production (NODE_ENV=production). Configure google_routes.',
+    );
+  }
+  if (config?.routingProvider === 'google_routes' && !config.googleMapsApiKey) {
+    throw new Error(
+      'GOOGLE_MAPS_API_KEY is required when ROUTING_PROVIDER=google_routes.',
+    );
+  }
+
+  assertFinitePositiveNumber(config?.routingJobLeaseMs, 'ROUTING_JOB_LEASE_MS');
+  const leaseCheck = computeMinSafeRoutingLeaseMs(config);
+  if (config.routingJobLeaseMs < leaseCheck.minSafeLeaseMs) {
+    throw new Error(
+      `Unsafe routing lease configuration: ROUTING_JOB_LEASE_MS (${config.routingJobLeaseMs}ms) must be >= ${leaseCheck.minSafeLeaseMs}ms ` +
+        `for ROUTING_ATTEMPT_TIMEOUT_MS=${config.routingAttemptTimeoutMs}ms and ROUTING_MAX_IN_ATTEMPT_RETRIES=${config.routingMaxInAttemptRetries} ` +
+        `(worst-case provider call ${leaseCheck.worstCaseAttemptMs}ms + ${leaseCheck.overheadMs}ms safety overhead).`,
+    );
+  }
+
+  if (config.routingProvider === 'mock_routing') {
+    console.warn('[Routing] Running in SIMULATED mock_routing mode — not real road routing.');
+  }
+}
+
+/**
+ * Validates payment gateway configuration at startup.
+ * Rejects mock/simulated payment providers in production so simulated mode
+ * can never be presented as real payment processing.
+ */
+export function validatePaymentConfig() {
+  if (isProduction && env.paymentProvider === 'mock_gateway') {
+    throw new Error(
+      'PAYMENT_PROVIDER=mock_gateway is forbidden in production (NODE_ENV=production). Configure a real payment provider.',
+    );
+  }
+  if (env.paymentProvider === 'mock_gateway') {
+    console.warn('[Payment] Running in SIMULATED mock_gateway mode — not real payment processing.');
+  }
+}
 
 /**
  * Logs safe diagnostics showing whether backend/.env loaded and whether each
@@ -66,6 +267,6 @@ export function logEnvStatus() {
   }
 
   console.log(
-    `[Env] Variables present — NODE_ENV: ${Boolean(process.env.NODE_ENV?.trim())}, PORT: ${Boolean(process.env.PORT?.trim())}, CLIENT_URL: ${Boolean(process.env.CLIENT_URL?.trim())}, MONGODB_URI: ${Boolean(env.mongoUri)}, DATABASE_URL: ${Boolean(env.mysqlUrl)}, REDIS_URL: ${Boolean(env.redisUrl)}, JWT_ACCESS_SECRET: ${Boolean(env.jwtAccessSecret)}, JWT_REFRESH_SECRET: ${Boolean(env.jwtRefreshSecret)}`,
+    `[Env] Variables present — NODE_ENV: ${Boolean(process.env.NODE_ENV?.trim())}, PORT: ${Boolean(process.env.PORT?.trim())}, CLIENT_URL: ${Boolean(process.env.CLIENT_URL?.trim())}, MONGODB_URI: ${Boolean(env.mongoUri)}, DATABASE_URL: ${Boolean(env.mysqlUrl)}, REDIS_URL: ${Boolean(env.redisUrl)}, JWT_ACCESS_SECRET: ${Boolean(env.jwtAccessSecret)}, JWT_REFRESH_SECRET: ${Boolean(env.jwtRefreshSecret)}, PAYMENT_PROVIDER: ${env.paymentProvider}, PAYMENT_WEBHOOK_SECRET: ${Boolean(env.paymentWebhookSecret)}, ROUTING_PROVIDER: ${env.routingProvider}, GOOGLE_MAPS_API_KEY: ${Boolean(env.googleMapsApiKey)}`,
   );
 }

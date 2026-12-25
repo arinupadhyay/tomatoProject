@@ -22,8 +22,15 @@ app.use(
   }),
 );
 
-// Parse incoming JSON request bodies with a safe size limit.
-app.use(express.json({ limit: '100kb' }));
+// Parse incoming JSON request bodies with a safe size limit and preserve raw bytes for webhook verification.
+app.use(
+  express.json({
+    limit: '100kb',
+    verify: (req, res, buf) => {
+      req.rawBody = buf;
+    },
+  }),
+);
 
 // Apply general API rate limiting and mount all API routes under /api.
 app.use('/api', apiRateLimiter, apiRoutes);

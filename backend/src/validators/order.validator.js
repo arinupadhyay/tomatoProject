@@ -1,0 +1,80 @@
+import { z } from 'zod';
+import { MAX_DECIMAL_10_2_PAISE } from '../utils/money.js';
+import { ORDER_STATUS } from '../utils/orderStateMachine.js';
+
+const OBJECT_ID_REGEX = /^[0-9a-f]{24}$/i;
+
+const orderItemInputSchema = z.object({
+  menuItemId: z
+    .string()
+    .trim()
+    .regex(OBJECT_ID_REGEX, 'menuItemId must be a valid 24-character hex ID.'),
+  variantId: z.string().trim().min(1).max(64).nullable().optional(),
+  selectedOptionIds: z
+    .array(z.string().trim().min(1).max(64))
+    .max(50)
+    .optional()
+    .default([]),
+  quantity: z.number().int().min(1).max(100),
+});
+
+export const quoteOrderSchema = {
+  body: z.object({
+    restaurantId: z.string().uuid('restaurantId must be a valid UUID.'),
+    deliveryAddressId: z.string().uuid('deliveryAddressId must be a valid UUID.'),
+    items: z
+      .array(orderItemInputSchema)
+      .min(1, 'Order must contain at least one item.')
+      .max(50, 'Order cannot exceed 50 line items.'),
+    notes: z.string().trim().max(500).nullable().optional(),
+  }),
+};
+
+export const createOrderSchema = {
+  body: quoteOrderSchema.body.extend({
+    paymentMethod: z.enum([
+      'UPI',
+      'CARD',
+      'NETBANKING',
+      'WALLET',
+      'CASH_ON_DELIVERY',
+    ]),
+  }),
+};
+
+export const listOrdersSchema = {
+  query: z.object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+    status: z.enum(Object.values(ORDER_STATUS)).optional(),
+    restaurantId: z.string().uuid().optional(),
+  }),
+};
+
+export const orderIdParamSchema = {
+  params: z.object({
+    id: z.string().uuid('Order ID must be a valid UUID.'),
+  }),
+};
+
+export const cancelOrderSchema = {
+  params: orderIdParamSchema.params,
+  body: z
+    .object({
+      reason: z
+        .string()
+        .trim()
+        .min(1, 'Cancellation reason cannot be empty.')
+        .max(255)
+        .optional()
+        .default('Cancellation requested'),
+      cancellationFeePaise: z
+        .number()
+        .int()
+        .min(0)
+        .max(MAX_DECIMAL_10_2_PAISE)
+        .optional(),
+    })
+    .optional()
+    .default({ reason: 'Cancellation requested' }),
+};

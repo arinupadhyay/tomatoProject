@@ -54,7 +54,11 @@ export async function acquireIdempotencyKey({
       select: { id: true },
     });
 
-    return { action: 'PROCEED', recordId: created.id };
+    return {
+      action: 'PROCEED',
+      recordId: created.id,
+      leaseExpiresAt: processingExpiresAt,
+    };
   } catch (error) {
     if (error?.code !== 'P2002') {
       throw error;
@@ -115,18 +119,85 @@ export async function acquireIdempotencyKey({
     );
   }
 
-  return { action: 'PROCEED', recordId: existing.id };
+  return {
+    action: 'PROCEED',
+    recordId: existing.id,
+    leaseExpiresAt: processingExpiresAt,
+  };
+}
+
+/**
+ * Atomically renews an active PROCESSING lease only if the caller still owns
+ * the exact `expectedLeaseExpiresAt` timestamp.
+ */
+export async function renewIdempotencyLease(
+  recordId,
+  expectedLeaseExpiresAt,
+  extensionMs = DEFAULT_PROCESSING_LEASE_MS,
+) {
+  const prisma = getPrismaClient();
+  if (!prisma || !recordId || !expectedLeaseExpiresAt) {
+    return { renewed: false, leaseExpiresAt: null };
+  }
+
+  let newLeaseExpiresAt = new Date(Date.now() + extensionMs);
+  if (newLeaseExpiresAt.getTime() <= expectedLeaseExpiresAt.getTime()) {
+    newLeaseExpiresAt = new Date(expectedLeaseExpiresAt.getTime() + 1);
+  }
+
+  const result = await prisma.idempotencyRecord.updateMany({
+    where: {
+      id: recordId,
+      status: 'PROCESSING',
+      processingExpiresAt: expectedLeaseExpiresAt,
+    },
+    data: {
+      processingExpiresAt: newLeaseExpiresAt,
+    },
+  });
+
+  if (result.count !== 1) {
+    return { renewed: false, leaseExpiresAt: null };
+  }
+
+  return { renewed: true, leaseExpiresAt: newLeaseExpiresAt };
 }
 
 /**
  * Marks an IdempotencyRecord COMPLETED inside the caller's MySQL transaction (tx)
  * so the business entity and idempotency completion commit atomically.
+ * When `expectedLeaseExpiresAt` is supplied, verifies the caller still owns the lease.
  */
 export async function completeIdempotencyRecord(
   tx,
   recordId,
-  { resourceId = null, responseStatus = 200, responseBody = null },
+  { resourceId = null, responseStatus = 200, responseBody = null, expectedLeaseExpiresAt = null },
 ) {
+  if (expectedLeaseExpiresAt) {
+    const updated = await tx.idempotencyRecord.updateMany({
+      where: {
+        id: recordId,
+        status: 'PROCESSING',
+        processingExpiresAt: expectedLeaseExpiresAt,
+      },
+      data: {
+        status: 'COMPLETED',
+        processingExpiresAt: null,
+        resourceId,
+        responseStatus,
+        responseBody,
+      },
+    });
+    if (updated.count !== 1) {
+      throw new AppError(
+        'Idempotency processing lease was lost; transaction aborted.',
+        409,
+        'REQUEST_IN_PROGRESS',
+      );
+    }
+    return;
+  }
+
   await tx.idempotencyRecord.update({
     where: { id: recordId },
     data: {
@@ -141,9 +212,10 @@ export async function completeIdempotencyRecord(
 
 /**
  * Marks an IdempotencyRecord FAILED outside a rolled-back transaction so clients can retry safely.
- * Never overwrites a COMPLETED record.
+ * Never overwrites a COMPLETED record, and when `expectedLeaseExpiresAt` is supplied,
+ * never clobbers a lease taken over by another worker.
  */
-export async function failIdempotencyRecord(recordId) {
+export async function failIdempotencyRecord(recordId, expectedLeaseExpiresAt = null) {
   const prisma = getPrismaClient();
   if (!prisma || !recordId) {
     return;
@@ -153,6 +225,7 @@ export async function failIdempotencyRecord(recordId) {
     where: {
       id: recordId,
       status: 'PROCESSING',
+      ...(expectedLeaseExpiresAt ? { processingExpiresAt: expectedLeaseExpiresAt } : {}),
     },
     data: {
       status: 'FAILED',

@@ -135,6 +135,15 @@ enum RefundRequestStatus {
   EXHAUSTED
 }
 
+enum RoutingJobStatus {
+  PENDING
+  PROCESSING
+  SUCCEEDED
+  FAILED
+  EXHAUSTED
+  CANCELLED
+}
+
 // ---------------------------------------------------------------------------
 // Users, Roles, Restaurants & Rider Profiles
 // ---------------------------------------------------------------------------
@@ -152,10 +161,10 @@ model User {
   roles               UserRole[]
   addresses           CustomerAddress[]
   orders              Order[]
-  ownedRestaurants    Restaurant[]      @relation("RestaurantOwner")
-  verifiedRestaurants Restaurant[]      @relation("RestaurantVerifier")
-  restaurantStaff     RestaurantStaff[] @relation("RestaurantStaffMember")
-  invitedStaff        RestaurantStaff[] @relation("RestaurantStaffInviter")
+  ownedRestaurants    Restaurant[]        @relation("RestaurantOwner")
+  verifiedRestaurants Restaurant[]        @relation("RestaurantVerifier")
+  restaurantStaff     RestaurantStaff[]   @relation("RestaurantStaffMember")
+  invitedStaff        RestaurantStaff[]   @relation("RestaurantStaffInviter")
   riderProfile        RiderProfile?
   idempotencyRecords  IdempotencyRecord[]
 
@@ -178,35 +187,35 @@ model UserRole {
 }
 
 model Restaurant {
-  id                 String                       @id @default(uuid()) @db.Char(36)
-  ownerId            String?                      @db.Char(36)
+  id                   String                       @id @default(uuid()) @db.Char(36)
+  ownerId              String?                      @db.Char(36)
   // Optional reference to the restaurant's rich catalogue document in MongoDB.
-  mongoCatalogId     String?                      @unique @db.VarChar(64)
-  name               String                       @db.VarChar(160)
-  slug               String                       @unique @db.VarChar(180)
-  phone              String?                      @db.VarChar(20)
-  addressLine        String                       @db.VarChar(255)
-  city               String                       @db.VarChar(80)
+  mongoCatalogId       String?                      @unique @db.VarChar(64)
+  name                 String                       @db.VarChar(160)
+  slug                 String                       @unique @db.VarChar(180)
+  phone                String?                      @db.VarChar(20)
+  addressLine          String                       @db.VarChar(255)
+  city                 String                       @db.VarChar(80)
   // Static pickup coordinates only (not live rider GPS).
-  latitude           Decimal                      @db.Decimal(9, 6)
-  longitude          Decimal                      @db.Decimal(9, 6)
+  latitude             Decimal                      @db.Decimal(9, 6)
+  longitude            Decimal                      @db.Decimal(9, 6)
   // Fail-closed defaults: restaurants are inactive and closed until verified and opened.
-  isOpen             Boolean                      @default(false)
-  isActive           Boolean                      @default(false)
-  verificationStatus RestaurantVerificationStatus @default(PENDING_REVIEW)
-  verifiedAt         DateTime?                    @db.DateTime(3)
-  verifiedByUserId   String?                      @db.Char(36)
-  rejectionReason    String?                      @db.VarChar(255)
-  temporaryClosedUntil DateTime?                  @db.DateTime(3)
-  closureReason      String?                      @db.VarChar(255)
+  isOpen               Boolean                      @default(false)
+  isActive             Boolean                      @default(false)
+  verificationStatus   RestaurantVerificationStatus @default(PENDING_REVIEW)
+  verifiedAt           DateTime?                    @db.DateTime(3)
+  verifiedByUserId     String?                      @db.Char(36)
+  rejectionReason      String?                      @db.VarChar(255)
+  temporaryClosedUntil DateTime?                    @db.DateTime(3)
+  closureReason        String?                      @db.VarChar(255)
   // Cross-database catalog synchronization state for idempotent retries/reconciliation.
-  catalogSyncStatus  CatalogSyncStatus            @default(PENDING)
-  catalogSyncAttempts Int                         @default(0)
-  catalogSyncError   String?                      @db.VarChar(255)
-  catalogSyncedAt    DateTime?                    @db.DateTime(3)
-  avgPrepTimeMin     Int                          @default(20)
-  createdAt          DateTime                     @default(now()) @db.DateTime(3)
-  updatedAt          DateTime                     @updatedAt @db.DateTime(3)
+  catalogSyncStatus    CatalogSyncStatus            @default(PENDING)
+  catalogSyncAttempts  Int                          @default(0)
+  catalogSyncError     String?                      @db.VarChar(255)
+  catalogSyncedAt      DateTime?                    @db.DateTime(3)
+  avgPrepTimeMin       Int                          @default(20)
+  createdAt            DateTime                     @default(now()) @db.DateTime(3)
+  updatedAt            DateTime                     @updatedAt @db.DateTime(3)
 
   owner      User?             @relation("RestaurantOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   verifiedBy User?             @relation("RestaurantVerifier", fields: [verifiedByUserId], references: [id], onDelete: SetNull)
@@ -293,12 +302,12 @@ model CustomerAddress {
 // ---------------------------------------------------------------------------
 
 model Order {
-  id                String      @id @default(uuid()) @db.Char(36)
-  orderNumber       String      @unique @db.VarChar(32)
-  customerId        String      @db.Char(36)
-  restaurantId      String      @db.Char(36)
+  id                String  @id @default(uuid()) @db.Char(36)
+  orderNumber       String  @unique @db.VarChar(32)
+  customerId        String  @db.Char(36)
+  restaurantId      String  @db.Char(36)
   // Nullable + SetNull preserves order history if a customer deletes a saved address.
-  deliveryAddressId String?     @db.Char(36)
+  deliveryAddressId String? @db.Char(36)
 
   // Immutable delivery destination snapshot captured when the order is placed.
   deliveryAddressSnapshot String  @db.VarChar(500)
@@ -320,15 +329,25 @@ model Order {
   // Optimistic concurrency guard for safe status transitions.
   version Int @default(1)
 
-  placedAt            DateTime  @default(now()) @db.DateTime(3)
-  confirmedAt         DateTime? @db.DateTime(3)
-  preparingAt         DateTime? @db.DateTime(3)
-  readyAt             DateTime? @db.DateTime(3)
-  assignedAt          DateTime? @db.DateTime(3)
-  pickedUpAt          DateTime? @db.DateTime(3)
-  deliveredAt         DateTime? @db.DateTime(3)
-  cancelledAt         DateTime? @db.DateTime(3)
-  estimatedDeliveryAt DateTime? @db.DateTime(3)
+  placedAt                   DateTime  @default(now()) @db.DateTime(3)
+  confirmedAt                DateTime? @db.DateTime(3)
+  preparingAt                DateTime? @db.DateTime(3)
+  readyAt                    DateTime? @db.DateTime(3)
+  assignedAt                 DateTime? @db.DateTime(3)
+  pickedUpAt                 DateTime? @db.DateTime(3)
+  deliveredAt                DateTime? @db.DateTime(3)
+  cancelledAt                DateTime? @db.DateTime(3)
+  initialEstimatedDeliveryAt DateTime? @db.DateTime(3)
+  estimatedDeliveryAt        DateTime? @db.DateTime(3)
+  etaCalculatedAt            DateTime? @db.DateTime(3)
+  etaSource                  String?   @db.VarChar(48)
+  etaIsApproximate           Boolean   @default(true)
+  routeDistanceMeters        Int?
+  routeDurationSeconds       Int?
+  routePolyline              String?   @db.Text
+  routeCalculatedAt          DateTime? @db.DateTime(3)
+  routeSource                String?   @db.VarChar(32)
+  routeIsApproximate         Boolean   @default(true)
 
   cancelledByUserId  String?  @db.Char(36)
   cancelledByRole    String?  @db.VarChar(32)
@@ -346,6 +365,8 @@ model Order {
   payments        Payment[]
   statusHistory   OrderStatusHistory[]
   refundRequests  RefundRequest[]
+  etaHistory      OrderEtaHistory[]
+  routingJobs     OrderRoutingJob[]
 
   @@index([customerId, createdAt])
   @@index([restaurantId, createdAt])
@@ -380,9 +401,9 @@ model OrderItem {
 // ---------------------------------------------------------------------------
 
 model DeliveryOffer {
-  id              String              @id @default(uuid()) @db.Char(36)
-  orderId         String              @db.Char(36)
-  riderProfileId  String              @db.Char(36)
+  id             String @id @default(uuid()) @db.Char(36)
+  orderId        String @db.Char(36)
+  riderProfileId String @db.Char(36)
 
   // MySQL lacks partial unique indexes (WHERE status = 'PENDING').
   // Set activeOrderKey = orderId while status is PENDING, and NULL once terminal
@@ -416,10 +437,10 @@ model DeliveryOffer {
 }
 
 model DeliveryAssignment {
-  id              String                   @id @default(uuid()) @db.Char(36)
-  orderId         String                   @db.Char(36)
-  riderProfileId  String                   @db.Char(36)
-  acceptedOfferId String?                  @unique @db.Char(36)
+  id              String  @id @default(uuid()) @db.Char(36)
+  orderId         String  @db.Char(36)
+  riderProfileId  String  @db.Char(36)
+  acceptedOfferId String? @unique @db.Char(36)
 
   // MySQL lacks partial unique indexes (WHERE status = 'ACTIVE').
   // Set activeOrderKey = orderId while status is active (ASSIGNED..OUT_FOR_DELIVERY),
@@ -537,8 +558,63 @@ model OrderStatusHistory {
   order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
 
   @@index([orderId, createdAt])
+  @@index([orderId, createdAt, id])
   @@index([outboxSyncedToMongo, createdAt])
   @@map("order_status_history")
+}
+
+model OrderEtaHistory {
+  id                          String      @id @default(uuid()) @db.Char(36)
+  orderId                     String      @db.Char(36)
+  estimatedDeliveryAt         DateTime    @db.DateTime(3)
+  etaMinutes                  Int
+  remainingPrepSeconds        Int
+  dispatchAllowanceSeconds    Int
+  riderToRestaurantSeconds    Int         @default(0)
+  pickupBufferSeconds         Int
+  restaurantToCustomerSeconds Int
+  etaSource                   String      @db.VarChar(48)
+  routeSource                 String      @db.VarChar(32)
+  isApproximate               Boolean     @default(true)
+  triggerStatus               OrderStatus
+  orderVersion                Int
+  isInitial                   Boolean     @default(false)
+  calculatedAt                DateTime    @db.DateTime(3)
+  createdAt                   DateTime    @default(now()) @db.DateTime(3)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt, id])
+  @@map("order_eta_history")
+}
+
+model OrderRoutingJob {
+  id                  String           @id @default(uuid()) @db.Char(36)
+  orderId             String           @db.Char(36)
+  idempotencyKey      String           @unique @db.VarChar(191)
+  expectedStatus      OrderStatus
+  expectedVersion     Int
+  originLat           Decimal          @db.Decimal(9, 6)
+  originLng           Decimal          @db.Decimal(9, 6)
+  destLat             Decimal          @db.Decimal(9, 6)
+  destLng             Decimal          @db.Decimal(9, 6)
+  travelMode          String           @default("TWO_WHEELER") @db.VarChar(24)
+  routingPreference   String           @default("TRAFFIC_AWARE") @db.VarChar(24)
+  status              RoutingJobStatus @default(PENDING)
+  attempts            Int              @default(0)
+  maxAttempts         Int              @default(4)
+  processingExpiresAt DateTime?        @db.DateTime(3)
+  nextRetryAt         DateTime?        @db.DateTime(3)
+  lastError           String?          @db.VarChar(255)
+  processedAt         DateTime?        @db.DateTime(3)
+  createdAt           DateTime         @default(now()) @db.DateTime(3)
+  updatedAt           DateTime         @updatedAt @db.DateTime(3)
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([status, processingExpiresAt, nextRetryAt])
+  @@index([orderId, createdAt])
+  @@map("order_routing_jobs")
 }
 
 model IdempotencyRecord {

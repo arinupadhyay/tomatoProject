@@ -15,6 +15,8 @@
     "test:menu-stage3": "npm --prefix backend run test:menu-stage3",
     "test:discovery-stage4": "npm --prefix backend run test:discovery-stage4",
     "test:orders-stage1": "npm --prefix backend run test:orders-stage1",
+    "test:orders-stage2": "npm --prefix backend run test:orders-stage2",
+    "test:orders-stage3": "npm --prefix backend run test:orders-stage3",
     "prisma:generate": "npm --prefix backend run prisma:generate",
     "prisma:validate": "npm --prefix backend run prisma:validate"
   }
