@@ -1,6 +1,7 @@
 import { getPrismaClient } from '../config/mysql.js';
 import { getPaymentGateway } from '../gateways/paymentGateway.interface.js';
 import '../gateways/mockPayment.gateway.js';
+import { syncOrderEtaAfterTransitionInTx } from './eta.service.js';
 import {
   acquireIdempotencyKey,
   completeIdempotencyRecord,
@@ -270,7 +271,7 @@ async function applyVerifiedPaymentStatus({
             targetPaymentStatus === PAYMENT_STATUS.AUTHORIZED) &&
           lockedOrder.status === ORDER_STATUS.PENDING_PAYMENT
         ) {
-          await tx.order.updateMany({
+          const confirmed = await tx.order.updateMany({
             where: {
               id: lockedOrder.id,
               version: lockedOrder.version,
@@ -282,6 +283,11 @@ async function applyVerifiedPaymentStatus({
               version: { increment: 1 },
             },
           });
+
+          // Roll back rather than keep a captured payment on an unconfirmed order.
+          if (confirmed.count !== 1) {
+            throw new AppError('Order state changed concurrently; please retry.', 409, 'ORDER_CONFLICT');
+          }
 
           await tx.orderStatusHistory.create({
             data: {
@@ -298,6 +304,8 @@ async function applyVerifiedPaymentStatus({
               },
             },
           });
+
+          await syncOrderEtaAfterTransitionInTx(tx, { orderId: lockedOrder.id });
         } else if (
           (targetPaymentStatus === PAYMENT_STATUS.CAPTURED ||
             targetPaymentStatus === PAYMENT_STATUS.AUTHORIZED) &&

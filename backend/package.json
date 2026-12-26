@@ -21,6 +21,10 @@
     "test:eta-stage4c1": "node scripts/test-eta-stage4c1.js",
     "test:routing-worker-stage4c2": "node scripts/test-routing-worker-stage4c2.js",
     "test:stage4c2b": "node scripts/test-stage4c2b.js",
+    "test:orders-stage4c3": "node scripts/test-orders-stage4c3.js",
+    "test:netbanking-payment": "node scripts/test-netbanking-payment.js",
+    "test:refund-deadlock-retry": "node scripts/test-refund-deadlock-retry.js",
+    "test:refund-db-failures": "node scripts/test-refund-db-failures.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate"
   },

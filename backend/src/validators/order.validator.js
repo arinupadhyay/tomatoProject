@@ -30,15 +30,15 @@ export const quoteOrderSchema = {
   }),
 };
 
+// Clients may send the legacy NETBANKING spelling; everything past validation uses the
+// Prisma PaymentMethod value NET_BANKING.
+const paymentMethodSchema = z
+  .enum(['UPI', 'CARD', 'NET_BANKING', 'NETBANKING', 'WALLET', 'CASH_ON_DELIVERY'])
+  .transform((method) => (method === 'NETBANKING' ? 'NET_BANKING' : method));
+
 export const createOrderSchema = {
   body: quoteOrderSchema.body.extend({
-    paymentMethod: z.enum([
-      'UPI',
-      'CARD',
-      'NETBANKING',
-      'WALLET',
-      'CASH_ON_DELIVERY',
-    ]),
+    paymentMethod: paymentMethodSchema,
   }),
 };
 

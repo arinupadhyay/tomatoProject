@@ -1203,7 +1203,7 @@ async function runTests() {
       mockPaymentGateway.refundPayment = origRefund3;
     }
 
-    // D11. [SIMULATED CRASH-RECOVERY] Crash on final refund attempt -> swept to EXHAUSTED -> admin retry -> SUCCEEDED
+    // D11. [SIMULATED CRASH-RECOVERY] Crash after the final refund attempt -> provider status check -> SUCCEEDED, no manual retry
     const ordFinalCrash = await createSeededOrder(prisma, {
       customerId: cust.id,
       restaurantId: restaurant.id,
@@ -1231,18 +1231,20 @@ async function runTests() {
       (e) => e.code === 'SIMULATED_CRASH',
     );
     await new Promise((r) => setTimeout(r, 120));
-    // Next claim sweep moves expired final-attempt PROCESSING -> EXHAUSTED
-    await claimNextRefundRequest();
-    const fcSwept = await prisma.refundRequest.findUnique({ where: { id: fcReq.id } });
-    assert.equal(fcSwept.status, 'EXHAUSTED');
+    // The provider already refunded, so the expired final attempt is looked up and recorded
+    const fcProviderRefundId = mockPaymentGateway.refundsByIdempotencyKey.get(fcReq.idempotencyKey).providerRefundId;
+    const fcProcess = await processPendingRefundsBatch({ batchSize: 5 });
+    assert.equal(fcProcess.results[0].status, 'SUCCEEDED');
+    const fcRecorded = await prisma.refundRequest.findUnique({ where: { id: fcReq.id } });
+    assert.equal(fcRecorded.status, 'SUCCEEDED');
+    assert.equal(fcRecorded.providerRefundId, fcProviderRefundId);
+    assert.equal(fcRecorded.attempts, 1);
 
     const fcRetryRes = await jsonRequest(baseUrl, `/api/admin/refunds/${fcReq.id}/retry`, {
       method: 'POST',
       token: adminToken,
     });
-    assert.equal(fcRetryRes.status, 200);
-    const fcProcess = await processPendingRefundsBatch({ batchSize: 5 });
-    assert.equal(fcProcess.results[0].status, 'SUCCEEDED');
+    assert.equal(fcRetryRes.status, 409);
 
     // D12. [LIVE MYSQL] Stale worker cannot overwrite newer lease (idempotency service)
     const staleKey = `stale-idem-${suffix}`;

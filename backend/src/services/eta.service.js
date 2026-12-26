@@ -32,6 +32,8 @@ const POST_PICKUP_STATUSES = new Set([
   ORDER_STATUS.OUT_FOR_DELIVERY,
 ]);
 
+const OPEN_ROUTING_JOB_STATUSES = ['PENDING', 'FAILED', 'PROCESSING'];
+
 function requirePrisma() {
   const prisma = getPrismaClient();
   if (!prisma) {
@@ -412,6 +414,23 @@ export async function initializeOrderEtaInTx(
 }
 
 /**
+ * Returns 'MISSING_COORDINATES' / 'INVALID_COORDINATES' when the route leg cannot be
+ * used safely, or null when it is valid. Any other error is rethrown.
+ */
+function getRouteLegCoordinateIssue(order, restaurant) {
+  try {
+    validateCoordinates(restaurant.latitude, restaurant.longitude, 'restaurant');
+    validateCoordinates(order.deliveryLat, order.deliveryLng, 'delivery address');
+    return null;
+  } catch (err) {
+    if (err?.code === 'MISSING_COORDINATES' || err?.code === 'INVALID_COORDINATES') {
+      return err.code;
+    }
+    throw err;
+  }
+}
+
+/**
  * Idempotent recovery helper for confirmed non-terminal orders that are missing
  * an initial ETA (e.g., if coordinates were invalid at payment confirmation time).
  *
@@ -454,14 +473,9 @@ export async function ensureOrderEtaInitialized({
       return { initialized: false, reason: 'RESTAURANT_NOT_FOUND' };
     }
 
-    try {
-      validateCoordinates(restaurant.latitude, restaurant.longitude, 'restaurant');
-      validateCoordinates(lockedOrder.deliveryLat, lockedOrder.deliveryLng, 'delivery address');
-    } catch (err) {
-      if (err?.code === 'MISSING_COORDINATES' || err?.code === 'INVALID_COORDINATES') {
-        return { initialized: false, reason: err.code };
-      }
-      throw err;
+    const coordinateIssue = getRouteLegCoordinateIssue(lockedOrder, restaurant);
+    if (coordinateIssue) {
+      return { initialized: false, reason: coordinateIssue };
     }
 
     return initializeOrderEtaInTx(tx, {
@@ -590,4 +604,102 @@ export async function recalculateOrderEtaInTx(
   });
 
   return { updated: true, eta };
+}
+
+/**
+ * Brings an order's ETA in line with the status transition the caller just persisted
+ * in this transaction: initializes the baseline ETA (and routing job) when the order
+ * has none yet, otherwise recalculates from the persisted route.
+ *
+ * Preconditions:
+ * - Caller holds the `orders` row lock and has already applied the transition, so the
+ *   re-read below returns the actual persisted status and version.
+ * - `now` defaults to the current time rather than the caller's pre-lock timestamp:
+ *   the routing worker may have advanced `etaCalculatedAt` while the caller waited for
+ *   the lock, and an older timestamp would be refused as CLOCK_BEHIND.
+ *
+ * Unusable coordinates never fail the transition. The order keeps a null
+ * `initialEstimatedDeliveryAt`, which `ensureOrderEtaInitialized` and
+ * `repair-missing-order-etas.js` pick up once the coordinates are corrected.
+ */
+export async function syncOrderEtaAfterTransitionInTx(tx, { orderId, now = new Date() }) {
+  const order = await tx.order.findUnique({
+    where: { id: orderId },
+    select: {
+      id: true,
+      status: true,
+      version: true,
+      preparingAt: true,
+      deliveryLat: true,
+      deliveryLng: true,
+      initialEstimatedDeliveryAt: true,
+      etaCalculatedAt: true,
+      routeDurationSeconds: true,
+      routeSource: true,
+      routeIsApproximate: true,
+      restaurant: {
+        select: { id: true, latitude: true, longitude: true, avgPrepTimeMin: true },
+      },
+    },
+  });
+  if (!order) {
+    throw new AppError('Order not found.', 404, 'ORDER_NOT_FOUND');
+  }
+
+  let result;
+  if (order.initialEstimatedDeliveryAt === null) {
+    const coordinateIssue = getRouteLegCoordinateIssue(order, order.restaurant);
+    result = coordinateIssue
+      ? { initialized: false, reason: coordinateIssue }
+      : await initializeOrderEtaInTx(tx, { order, restaurant: order.restaurant, now });
+  } else {
+    result = await recalculateOrderEtaInTx(tx, {
+      lockedOrder: order,
+      restaurant: order.restaurant,
+      now,
+    });
+  }
+
+  if (result.reason) {
+    console.warn(
+      `[ETA] ETA not updated for order ${order.id} (status=${order.status}, version=${order.version}): ${result.reason}`,
+    );
+  }
+  return result;
+}
+
+/**
+ * Cancels every open routing job of an order inside the transaction that cancels it.
+ *
+ * Preconditions: caller holds the `orders` row lock (and `payments`, where used), so
+ * jobs are locked last: orders -> payments -> order_routing_jobs.
+ *
+ * Clearing the lease of a PROCESSING job makes a worker that is mid provider call fail
+ * its ownership check (LEASE_LOST) instead of applying the route. Jobs are only created
+ * under the `orders` lock, so the id list is complete; updating by primary key avoids
+ * range locks on the status index that the worker claims from.
+ */
+export async function cancelOpenRoutingJobsInTx(tx, { orderId, reason, now = new Date() }) {
+  const jobs = await tx.orderRoutingJob.findMany({
+    where: { orderId },
+    select: { id: true },
+  });
+  if (jobs.length === 0) {
+    return { cancelledCount: 0 };
+  }
+
+  const cancelled = await tx.orderRoutingJob.updateMany({
+    where: {
+      id: { in: jobs.map((job) => job.id) },
+      status: { in: OPEN_ROUTING_JOB_STATUSES },
+    },
+    data: {
+      status: 'CANCELLED',
+      processingExpiresAt: null,
+      nextRetryAt: null,
+      processedAt: now,
+      lastError: reason,
+    },
+  });
+  return { cancelledCount: cancelled.count };
 }

@@ -515,7 +515,7 @@ export async function processPendingRoutingJobsBatch({
 }
 
 /**
- * Controlled background polling loop (not yet started in server.js — wired in Stage 4C.3).
+ * Controlled background polling loop, started and stopped by the server lifecycle in server.js.
  */
 export function startRoutingWorker({
   intervalMs = env.routingJobPollIntervalMs,

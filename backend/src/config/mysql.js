@@ -15,7 +15,14 @@ export function getPrismaClient() {
   }
 
   if (!prismaClient) {
-    prismaClient = new PrismaClient();
+    // Security: keep statement_cache_size=0. When an interactive transaction times out while a
+    // statement is still running, Prisma reuses that connection one response behind. With cached
+    // prepared statements, later queries then silently return another query's rows. Without the
+    // cache, the next query fails (P1017) and the connection is replaced.
+    const separator = env.mysqlUrl.includes('?') ? '&' : '?';
+    prismaClient = new PrismaClient({
+      datasources: { db: { url: `${env.mysqlUrl}${separator}statement_cache_size=0` } },
+    });
   }
 
   return prismaClient;

@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 import { getPrismaClient } from '../config/mysql.js';
 import { MenuCategory, MenuItem, RestaurantCatalog } from '../models/index.js';
 import { computeCurrentlyOpen } from './discovery.service.js';
+import { cancelOpenRoutingJobsInTx, initializeOrderEtaInTx } from './eta.service.js';
 import {
   acquireIdempotencyKey,
   completeIdempotencyRecord,
@@ -536,7 +537,15 @@ export async function createOrder({
         include: {
           items: true,
           restaurant: {
-            select: { id: true, name: true, slug: true, city: true },
+            select: {
+              id: true,
+              name: true,
+              slug: true,
+              city: true,
+              latitude: true,
+              longitude: true,
+              avgPrepTimeMin: true,
+            },
           },
         },
       });
@@ -567,6 +576,11 @@ export async function createOrder({
           },
         },
       });
+
+      // Online orders get their ETA only once payment confirms them (payment.service.js).
+      if (isCod) {
+        await initializeOrderEtaInTx(tx, { order, restaurant: order.restaurant, now });
+      }
 
       const formatted = {
         order: formatOrder({
@@ -872,6 +886,12 @@ export async function cancelOrder({
           refundType: policy.refundType,
         },
       },
+    });
+
+    await cancelOpenRoutingJobsInTx(tx, {
+      orderId,
+      reason: `Order became ${policy.targetStatus}.`,
+      now,
     });
 
     let refundRequest = null;

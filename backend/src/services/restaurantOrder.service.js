@@ -1,5 +1,9 @@
 import { getPrismaClient } from '../config/mysql.js';
 import {
+  cancelOpenRoutingJobsInTx,
+  syncOrderEtaAfterTransitionInTx,
+} from './eta.service.js';
+import {
   formatOrder,
   formatRefundRequestSummary,
 } from './order.service.js';
@@ -111,6 +115,8 @@ async function transitionRestaurantOrder({
         reason,
       },
     });
+
+    await syncOrderEtaAfterTransitionInTx(tx, { orderId });
 
     const order = await tx.order.findUnique({
       where: { id: orderId },
@@ -241,6 +247,12 @@ export async function rejectRestaurantOrder({ restaurantId, orderId, auth, reaso
           refundType: policy.refundType,
         },
       },
+    });
+
+    await cancelOpenRoutingJobsInTx(tx, {
+      orderId,
+      reason: `Order became ${policy.targetStatus}.`,
+      now,
     });
 
     let refundRequest = null;
