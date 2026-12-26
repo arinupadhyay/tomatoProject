@@ -1,0 +1,126 @@
+# Customer support API
+
+`POST /api/support/ask` answers a customer's question about their orders from data the backend holds. It only reads: it can't change an order, payment, refund, rider assignment or delivery.
+
+## Request
+
+Needs a customer's access token: `Authorization: Bearer <accessToken>`, with `CUSTOMER` as the active role. The customer is always taken from the token.
+
+| Field | Required | Rules |
+| --- | --- | --- |
+| `message` | yes | The question, 1 to 500 characters after trimming |
+| `orderId` | no | UUID of one of the customer's own orders. Without it, a question about an order gets a request to choose one |
+
+Any other field is refused.
+
+```bash
+curl -X POST http://localhost:5000/api/support/ask \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"message": "Where is my rider?", "orderId": "7f0c1f0e-6a55-4d0f-9f0c-0d5a4a1f7c11"}'
+```
+
+## Response
+
+```json
+{
+  "status": "ok",
+  "data": {
+    "support": {
+      "intent": "RIDER_LOCATION",
+      "answer": "Asha's location was last updated 12 seconds ago. That position is 1.4 km in a straight line from your delivery address. Order TM-MJN2K1-A1B2C3 has been picked up. Your rider, Asha, collected it at 26 Dec, 20:41 IST. I can't contact the rider or tell why they have stopped. Please check the tracking page again in a few minutes.",
+      "source": "DETERMINISTIC",
+      "needsClarification": false,
+      "order": {
+        "orderId": "7f0c1f0e-6a55-4d0f-9f0c-0d5a4a1f7c11",
+        "orderNumber": "TM-MJN2K1-A1B2C3",
+        "status": "PICKED_UP"
+      },
+      "facts": {
+        "riderLocation": {
+          "locationStatus": "FRESH",
+          "location": {
+            "latitude": 12.9731,
+            "longitude": 77.5988,
+            "heading": null,
+            "speedKmh": null,
+            "recordedAt": "2026-12-26T15:15:03.000Z",
+            "ageSeconds": 12,
+            "isFresh": true
+          }
+        }
+      },
+      "recentOrders": [],
+      "answeredAt": "2026-12-26T15:15:15.000Z"
+    }
+  }
+}
+```
+
+- `source` is `AI` or `DETERMINISTIC`.
+- `facts` holds the data behind the answer: `riderLocation`, `eta`, `firstEstimatedDeliveryAt`, `payment`, `refunds` or `cancellation`, and only those the answer used. `location` is `null` unless it is fresh.
+- `needsClarification` is `true` when the customer should choose an order or rephrase. If an order is needed, `recentOrders` lists up to five of the customer's own, each with `orderId`, `orderNumber`, `restaurantName`, `status` and `placedAt`.
+
+## Intents
+
+| Intent | Example | Answer is based on |
+| --- | --- | --- |
+| `ORDER_STATUS` | Where is my order? | Order status and times, ETA |
+| `RIDER_LOCATION` | Where is my rider? | Live tracking position and its age |
+| `DELIVERY_DELAY` | Why is my delivery late? | Current ETA or delivery time against the first estimate |
+| `ETA` | When will my order arrive? | The same ETA that live tracking shows |
+| `PAYMENT` | What happened to my payment? | Payment and refund records |
+| `CANCELLATION` | Why was my order cancelled? | Who cancelled it, when, the recorded reason and any refund |
+| `RESTAURANT_STATUS` | Has the restaurant accepted my order? | Acceptance and ready times |
+| `GENERAL_SUPPORT` | I need help | What this endpoint can do |
+| `UNKNOWN` | Anything else | Asks the customer to rephrase |
+
+## Errors
+
+| Status | Code | When |
+| --- | --- | --- |
+| 400 | `VALIDATION_ERROR`, `INVALID_JSON` | The body is invalid |
+| 401 | `UNAUTHORIZED`, `INVALID_TOKEN`, `TOKEN_EXPIRED`, ... | No valid session |
+| 403 | `FORBIDDEN` | Not a customer, or the order belongs to someone else |
+| 404 | `ORDER_NOT_FOUND` | No such order |
+| 429 | `RATE_LIMITED` | More than `SUPPORT_RATE_LIMIT_PER_MIN` questions in a minute from one customer |
+| 503 | `SUPPORT_DATA_UNAVAILABLE`, ... | Order data can't be read. No answer is guessed |
+
+## How answers stay factual
+
+1. The backend reads the order through the same services as `GET /api/orders/:id` and `GET /api/orders/:id/track`, which check ownership first.
+2. It writes every factual sentence itself, for example "Live location is currently unavailable. ...".
+3. Without AI, keywords choose the intent and the answer is the sentences for that intent.
+4. With AI, the provider receives the question and those sentences. It chooses the intent and returns a template such as `I'm sorry about the wait. [[ORDER_STATUS]] [[ETA]]`. The backend fills in the sentences.
+5. The words around the placeholders must come from a short list that can't state a status, time, amount or promise. If a reply uses any other word, leaves out a required sentence or names an unknown one, it is discarded and step 3 is used.
+
+So instructions hidden in a question can't change a fact, reach another customer's data or reveal the prompt.
+
+## Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SUPPORT_RATE_LIMIT_PER_MIN` | `10` | Questions per customer per minute |
+| `AI_SUPPORT_PROVIDER` | `none` | `none` or `anthropic` |
+| `AI_SUPPORT_MODEL` | *(empty)* | Claude model ID. Required to use AI |
+| `ANTHROPIC_API_KEY` | *(empty)* | Required to use AI |
+| `AI_SUPPORT_TIMEOUT_MS` | `5000` | Longest wait for the provider, 500 to 20000 |
+
+The deterministic answer is used when the provider is `none`, when the model or key is missing, and when a request fails, times out or returns something unusable.
+
+With AI on, the customer's question and the sentences about their order go to the provider. Those sentences can include the order number, restaurant name, rider's first name, payment amount and cancellation reason. Addresses, coordinates, phone numbers and account IDs are not added, but a customer may type such details into the question.
+
+To add a provider, implement `completeJson` from `src/ai/aiProvider.interface.js`, register it, and allow its name in `src/config/env.js`.
+
+## Known limitations
+
+- Each question is answered on its own. There is no conversation history and no handover to a person.
+- Answers are in English. Without AI, only English keywords are recognised.
+- No delay reason is stored anywhere, so an answer can say that an order is late but not why.
+- It can't tell whether a rider has stopped moving, only when their position was last updated.
+- Collecting cash is not recorded, so cash on delivery answers only say that no online payment was taken.
+- Order numbers typed in the question are ignored. Only `orderId` selects an order.
+
+## Tests
+
+`npm run test:support` needs its own empty, migrated MySQL database and an empty Redis database. It refuses to run against the configured ones. See `scripts/lib/isolatedStores.js`.

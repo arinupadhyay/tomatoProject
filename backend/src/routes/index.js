@@ -7,6 +7,7 @@ import orderRoutes from './order.routes.js';
 import paymentRoutes from './payment.routes.js';
 import restaurantRoutes from './restaurant.routes.js';
 import riderRoutes from './rider.routes.js';
+import supportRoutes from './support.routes.js';
 
 const router = Router();
 
@@ -19,5 +20,6 @@ router.use('/orders', orderRoutes);
 router.use('/payments', paymentRoutes);
 router.use('/riders', riderRoutes);
 router.use('/admin', adminRoutes);
+router.use('/support', supportRoutes);
 
 export default router;

@@ -78,6 +78,18 @@ function parseRoutingProvider(rawValue, nodeEnv) {
   return val;
 }
 
+const ALLOWED_AI_SUPPORT_PROVIDERS = new Set(['none', 'anthropic']);
+
+function parseAiSupportProvider(rawValue) {
+  const val = rawValue?.trim() || 'none';
+  if (!ALLOWED_AI_SUPPORT_PROVIDERS.has(val)) {
+    throw new Error(
+      `Invalid AI_SUPPORT_PROVIDER "${val}". Allowed values: ${[...ALLOWED_AI_SUPPORT_PROVIDERS].join(', ')}.`,
+    );
+  }
+  return val;
+}
+
 /**
  * Centralised, validated application configuration.
  * Never log or expose secret values such as mongoUri or mysqlUrl.
@@ -217,6 +229,19 @@ export const env = {
     max: 1000,
     name: 'TRACKING_MAX_STREAMS_PER_USER',
   }),
+  aiSupportProvider: parseAiSupportProvider(process.env.AI_SUPPORT_PROVIDER),
+  aiSupportModel: process.env.AI_SUPPORT_MODEL?.trim() || '',
+  anthropicApiKey: process.env.ANTHROPIC_API_KEY?.trim() || '',
+  aiSupportTimeoutMs: parseBoundedInt(process.env.AI_SUPPORT_TIMEOUT_MS, 5000, {
+    min: 500,
+    max: 20000,
+    name: 'AI_SUPPORT_TIMEOUT_MS',
+  }),
+  supportRateLimitPerMin: parseBoundedInt(process.env.SUPPORT_RATE_LIMIT_PER_MIN, 10, {
+    min: 1,
+    max: 1000,
+    name: 'SUPPORT_RATE_LIMIT_PER_MIN',
+  }),
 };
 
 export const isProduction = env.nodeEnv === 'production';
@@ -305,6 +330,18 @@ export function validateDispatchConfig(config = env) {
   if (config?.dispatchMaxRadiusM < config?.dispatchInitialRadiusM) {
     throw new Error(
       `DISPATCH_MAX_RADIUS_M (${config.dispatchMaxRadiusM}) must be >= DISPATCH_INITIAL_RADIUS_M (${config.dispatchInitialRadiusM}).`,
+    );
+  }
+}
+
+/**
+ * Reports an incomplete AI configuration. It never stops startup, because support answers work
+ * without AI.
+ */
+export function validateSupportConfig(config = env) {
+  if (config.aiSupportProvider !== 'none' && !(config.aiSupportModel && config.anthropicApiKey)) {
+    console.warn(
+      '[Support] AI_SUPPORT_PROVIDER is set, but AI_SUPPORT_MODEL or ANTHROPIC_API_KEY is missing. Support answers will not use AI.',
     );
   }
 }

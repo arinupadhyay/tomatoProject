@@ -28,6 +28,7 @@
     "test:rider-dispatch": "node scripts/test-rider-dispatch.js",
     "test:rider-delivery": "node scripts/test-rider-delivery.js",
     "test:tracking": "node scripts/test-tracking.js",
+    "test:support": "node scripts/test-support.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate"
   },

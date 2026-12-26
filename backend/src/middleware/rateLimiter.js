@@ -1,4 +1,5 @@
 import { rateLimit } from 'express-rate-limit';
+import { env } from '../config/env.js';
 import { getRedisClient } from '../config/redis.js';
 
 const INCR_WITH_EXPIRE_LUA = `
@@ -104,4 +105,18 @@ export const authRateLimiter = rateLimit({
   legacyHeaders: false,
   store: createDistributedStore('rl:auth:', 15 * 60 * 1000),
   message: buildRateLimitResponse('Too many authentication attempts. Please try again later.'),
+});
+
+/**
+ * Support questions, per signed-in customer rather than per IP, because each one can cost an AI
+ * request. Must run after authenticate.
+ */
+export const supportRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: () => env.supportRateLimitPerMin,
+  keyGenerator: (req) => req.auth.userId,
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  store: createDistributedStore('rl:support:', 60 * 1000),
+  message: buildRateLimitResponse('Too many support questions. Please try again in a minute.'),
 });

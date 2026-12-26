@@ -109,6 +109,11 @@ cp frontend/.env.example frontend/.env
 | `CLIENT_URL` | Allowed frontend origin for CORS | `http://localhost:5173` |
 | `MONGODB_URI` | MongoDB connection string for Mongoose | *(empty — skipped if unset)* |
 | `DATABASE_URL` | MySQL connection string for Prisma ORM | *(empty — skipped if unset)* |
+| `SUPPORT_RATE_LIMIT_PER_MIN` | Support questions per customer per minute | `10` |
+| `AI_SUPPORT_PROVIDER` | AI wording for support answers (`none`, `anthropic`) | `none` |
+| `AI_SUPPORT_MODEL` | Claude model ID, required to use AI | *(empty — AI off)* |
+| `ANTHROPIC_API_KEY` | Anthropic API key, required to use AI | *(empty — AI off)* |
+| `AI_SUPPORT_TIMEOUT_MS` | Longest wait for the AI provider | `5000` |
 
 #### Frontend (`frontend/.env`)
 
@@ -158,6 +163,37 @@ curl http://localhost:5000/api/health
 ```
 
 The endpoint reports server status and the current state of both database connections without exposing credentials or connection strings.
+
+## Customer Support
+
+`POST /api/support/ask` answers a signed-in customer's question about their orders, using only data the backend holds.
+
+```bash
+curl -X POST http://localhost:5000/api/support/ask \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"message": "When will my order arrive?", "orderId": "<order UUID>"}'
+```
+
+```json
+{
+  "status": "ok",
+  "data": {
+    "support": {
+      "intent": "ETA",
+      "answer": "A reliable arrival time is currently unavailable because the rider's last position is too old. Order TM-MJN2K1-A1B2C3 has a rider assigned. Your rider, Asha, has not picked it up yet.",
+      "source": "DETERMINISTIC",
+      "needsClarification": false
+    }
+  }
+}
+```
+
+The response is shortened here. Intents are `ORDER_STATUS`, `RIDER_LOCATION`, `DELIVERY_DELAY`, `ETA`, `PAYMENT`, `CANCELLATION`, `RESTAURANT_STATUS`, `GENERAL_SUPPORT` and `UNKNOWN`.
+
+It works without an AI provider: keywords choose the intent and the backend writes the answer. With `AI_SUPPORT_PROVIDER=anthropic`, a model and a key, Claude chooses the intent and the connecting words, but every fact is still a sentence written by the backend. If the AI fails, the answer falls back to the version without AI.
+
+See [backend/docs/support-api.md](backend/docs/support-api.md) for all fields, errors, privacy notes and limitations.
 
 ## Production Scripts
 

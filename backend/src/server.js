@@ -5,6 +5,7 @@ import {
   validateDispatchConfig,
   validatePaymentConfig,
   validateRoutingConfig,
+  validateSupportConfig,
 } from './config/env.js';
 import app from './app.js';
 import { connectMongoDB, disconnectMongoDB } from './config/mongodb.js';
@@ -36,6 +37,7 @@ export function createServerLifecycle({
   validatePayment = validatePaymentConfig,
   validateRouting = validateRoutingConfig,
   validateDispatch = validateDispatchConfig,
+  validateSupport = validateSupportConfig,
   connectMongo = connectMongoDB,
   disconnectMongo = disconnectMongoDB,
   connectMysql = connectMySQL,
@@ -153,6 +155,7 @@ export function createServerLifecycle({
     validatePayment();
     validateRouting(config);
     validateDispatch(config);
+    validateSupport(config);
 
     const [mongoResult, mysqlResult, redisResult] = await Promise.allSettled([
       connectMongo(),
