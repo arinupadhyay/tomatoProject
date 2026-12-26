@@ -149,9 +149,9 @@ Or from the root directory:
 npm run dev:frontend
 ```
 
-### 5. Verify Health Check
+### 5. Verify Health Check!!!!!!!
 
-With the backend running, visit or curl:
+With the backend running, visit or curl:::
 
 ```bash
 curl http://localhost:5000/api/health
