@@ -27,6 +27,7 @@
     "test:refund-db-failures": "node scripts/test-refund-db-failures.js",
     "test:rider-dispatch": "node scripts/test-rider-dispatch.js",
     "test:rider-delivery": "node scripts/test-rider-delivery.js",
+    "test:tracking": "node scripts/test-tracking.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate"
   },

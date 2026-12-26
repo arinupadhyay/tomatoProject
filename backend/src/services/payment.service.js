@@ -9,6 +9,7 @@ import {
   hashRequestPayload,
 } from './idempotency.service.js';
 import { formatOrder, formatPaymentSummary, formatRefundRequestSummary } from './order.service.js';
+import { publishOrderChange } from './trackingEvents.service.js';
 import { AppError } from '../utils/AppError.js';
 import { decimalToPaise, paiseToDecimalString } from '../utils/money.js';
 import { ORDER_STATUS, isTerminalOrderStatus } from '../utils/orderStateMachine.js';
@@ -157,7 +158,7 @@ async function applyVerifiedPaymentStatus({
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     try {
       const now = new Date();
-      return await prisma.$transaction(async (tx) => {
+      const result = await prisma.$transaction(async (tx) => {
         // 1. Always lock Order FIRST (matches cancelOrder & rejectRestaurantOrder)
         const orderRows = await tx.$queryRaw`
           SELECT id, status, version
@@ -351,6 +352,8 @@ async function applyVerifiedPaymentStatus({
           refundRequest: formatRefundRequestSummary(createdRefundRequest),
         };
       });
+      void publishOrderChange(paymentLookup.orderId);
+      return result;
     } catch (err) {
       if (isRetryableTxConflict(err) && attempt < maxAttempts) {
         await new Promise((r) => setTimeout(r, 20 * attempt));

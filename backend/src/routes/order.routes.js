@@ -7,6 +7,7 @@ import {
   postDeliveryStatus,
   postOrderQuote,
 } from '../controllers/order.controller.js';
+import { getOrderTracking, streamOrderTracking } from '../controllers/tracking.controller.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { requireRoles } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
@@ -51,6 +52,10 @@ router.get(
   validate(orderIdParamSchema),
   getOrder,
 );
+
+// Any role: tracking.service.js decides who may follow this order.
+router.get('/:id/track', authenticate, validate(orderIdParamSchema), getOrderTracking);
+router.get('/:id/track/stream', authenticate, validate(orderIdParamSchema), streamOrderTracking);
 
 // Riders only. Restaurants use /api/restaurants/:id/orders, and customers use /cancel.
 router.post(

@@ -13,6 +13,7 @@ import { connectRedis, disconnectRedis } from './config/redis.js';
 import { startDispatchWorker } from './services/dispatchWorker.service.js';
 import { startRefundWorker } from './services/refundWorker.service.js';
 import { startRoutingWorker } from './services/routingWorker.service.js';
+import { closeTrackingStreams } from './services/trackingStream.service.js';
 
 /**
  * Dependency classification at startup:
@@ -44,6 +45,7 @@ export function createServerLifecycle({
   startRefund = startRefundWorker,
   startRouting = startRoutingWorker,
   startDispatch = startDispatchWorker,
+  closeStreams = closeTrackingStreams,
   workerStartOrder = ['refund', 'routing', 'dispatch'],
   exitFn = (code) => process.exit(code),
   shutdownTimeoutMs = 10000,
@@ -345,6 +347,9 @@ export function createServerLifecycle({
               idleCloseTimer = null;
             }
           });
+
+        // Tracking streams never finish by themselves, so the server couldn't close without this.
+        closeStreams();
 
         // Immediately release idle keep-alive sockets without terminating active requests,
         // and re-sweep newly idle sockets once active keep-alive requests finish.

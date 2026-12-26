@@ -197,6 +197,26 @@ export const env = {
     max: 500,
     name: 'DISPATCH_BATCH_SIZE',
   }),
+  trackingHeartbeatSec: parseBoundedInt(process.env.TRACKING_HEARTBEAT_SEC, 15, {
+    min: 1,
+    max: 60,
+    name: 'TRACKING_HEARTBEAT_SEC',
+  }),
+  trackingResyncSec: parseBoundedInt(process.env.TRACKING_RESYNC_SEC, 30, {
+    min: 1,
+    max: 300,
+    name: 'TRACKING_RESYNC_SEC',
+  }),
+  trackingMaxStreams: parseBoundedInt(process.env.TRACKING_MAX_STREAMS, 5000, {
+    min: 1,
+    max: 100000,
+    name: 'TRACKING_MAX_STREAMS',
+  }),
+  trackingMaxStreamsPerUser: parseBoundedInt(process.env.TRACKING_MAX_STREAMS_PER_USER, 10, {
+    min: 1,
+    max: 1000,
+    name: 'TRACKING_MAX_STREAMS_PER_USER',
+  }),
 };
 
 export const isProduction = env.nodeEnv === 'production';

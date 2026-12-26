@@ -13,6 +13,7 @@ import {
   hashRequestPayload,
   renewIdempotencyLease,
 } from './idempotency.service.js';
+import { publishOrderChange } from './trackingEvents.service.js';
 import { AppError } from '../utils/AppError.js';
 import { calculateMenuItemPrice } from '../utils/menuPricing.js';
 import {
@@ -621,7 +622,7 @@ export async function createOrder({
 const ORDER_ALLOWED_ROLES = new Set(['CUSTOMER', 'ADMIN', 'RESTAURANT_OWNER']);
 const ORDER_ALLOWED_STAFF_ROLES = new Set(['MANAGER', 'ORDER_OPERATOR']);
 
-async function resolveRestaurantActorAccess(prisma, restaurantId, auth) {
+export async function resolveRestaurantActorAccess(prisma, restaurantId, auth) {
   if (auth.activeRole !== 'RESTAURANT_OWNER') {
     return null;
   }
@@ -934,5 +935,6 @@ export async function cancelOrder({
     };
   }, RELEASE_TX_OPTIONS);
 
+  void publishOrderChange(orderId);
   return result;
 }

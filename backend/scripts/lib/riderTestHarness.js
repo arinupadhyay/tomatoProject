@@ -28,6 +28,11 @@ const DEFAULTS = {
   dispatchMaxRadiusM: 10000,
   dispatchRadiusStepM: 2000,
   dispatchOfferTimeoutSec: 30,
+  etaMinRecalcIntervalSec: 60,
+  trackingHeartbeatSec: 15,
+  trackingResyncSec: 30,
+  trackingMaxStreams: 5000,
+  trackingMaxStreamsPerUser: 10,
 };
 Object.assign(env, DEFAULTS);
 
@@ -78,6 +83,7 @@ async function run(suiteName, defineTests) {
     await prisma.order.deleteMany({});
     await prisma.riderProfile.deleteMany({});
     const keys = [...(await redis.keys('riders:*')), ...(await redis.keys('rl:api:*'))];
+    keys.push(...(await redis.keys('tracking:*')), ...(await redis.keys('routing:*')));
     if (keys.length > 0) await redis.del(keys);
   }
 
@@ -148,7 +154,7 @@ async function run(suiteName, defineTests) {
     },
   });
 
-  async function createOrder(status = 'READY_FOR_PICKUP') {
+  async function createOrder(status = 'READY_FOR_PICKUP', overrides = {}) {
     return prisma.order.create({
       data: {
         orderNumber: `T-${crypto.randomBytes(8).toString('hex')}`,
@@ -163,6 +169,7 @@ async function run(suiteName, defineTests) {
         taxAmount: '5.00',
         totalAmount: '125.00',
         payments: { create: { amount: '125.00', method: 'CASH_ON_DELIVERY', provider: 'cod' } },
+        ...overrides,
       },
     });
   }
@@ -181,8 +188,8 @@ async function run(suiteName, defineTests) {
   }
 
   /** An order the rider has accepted, through the real accept transaction. */
-  async function createAssignedOrder(rider) {
-    const order = await createOrder('SEARCHING_RIDER');
+  async function createAssignedOrder(rider, overrides = {}) {
+    const order = await createOrder('SEARCHING_RIDER', overrides);
     const offer = await createOffer(order.id, rider.id);
     await acceptOffer({ riderId: rider.id, offerId: offer.id, actorUserId: rider.userId });
     return order;
@@ -238,6 +245,8 @@ async function run(suiteName, defineTests) {
       redis,
       test,
       api,
+      baseUrl,
+      createActor,
       resetDispatchState,
       createRider,
       createOrder,

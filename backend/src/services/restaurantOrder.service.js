@@ -9,6 +9,7 @@ import {
   formatOrder,
   formatRefundRequestSummary,
 } from './order.service.js';
+import { publishOrderChange } from './trackingEvents.service.js';
 import { AppError } from '../utils/AppError.js';
 import { decimalToPaise, paiseToDecimalString } from '../utils/money.js';
 import {
@@ -70,7 +71,7 @@ async function transitionRestaurantOrder({
   const prisma = requirePrisma();
   const now = new Date();
 
-  return prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const rows = await tx.$queryRaw`
       SELECT id, restaurantId, status, version
       FROM orders
@@ -132,6 +133,9 @@ async function transitionRestaurantOrder({
 
     return { order: formatOrder(order) };
   });
+
+  void publishOrderChange(orderId);
+  return result;
 }
 
 export async function acceptRestaurantOrder({ restaurantId, orderId, auth }) {
@@ -175,7 +179,7 @@ export async function rejectRestaurantOrder({ restaurantId, orderId, auth, reaso
   const prisma = requirePrisma();
   const now = new Date();
 
-  return prisma.$transaction(async (tx) => {
+  const result = await prisma.$transaction(async (tx) => {
     const orderRows = await tx.$queryRaw`
       SELECT id, restaurantId, status, totalAmount, version
       FROM orders
@@ -299,4 +303,7 @@ export async function rejectRestaurantOrder({ restaurantId, orderId, auth, reaso
       refundRequest: formatRefundRequestSummary(refundRequest),
     };
   }, RELEASE_TX_OPTIONS);
+
+  void publishOrderChange(orderId);
+  return result;
 }

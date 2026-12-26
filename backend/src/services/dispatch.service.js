@@ -8,6 +8,7 @@ import {
 } from '../utils/orderStateMachine.js';
 import { syncOrderEtaAfterTransitionInTx } from './eta.service.js';
 import { findNearbyRiders, isRiderLocationFresh } from './riderLocation.service.js';
+import { publishOrderChange } from './trackingEvents.service.js';
 
 /**
  * Lock order used by everything that touches an offer or assignment:
@@ -195,14 +196,19 @@ export async function closeAssignmentInTx(tx, assignment, data) {
 // ---------------------------------------------------------------------------
 
 async function beginRiderSearch(orderId) {
-  await runDispatchTransaction(async (tx) => {
+  const started = await runDispatchTransaction(async (tx) => {
     const order = await lockOrderIfFree(tx, orderId);
-    if (order?.status === ORDER_STATUS.READY_FOR_PICKUP) {
-      await transitionLockedOrderInTx(tx, order, ORDER_STATUS.SEARCHING_RIDER, {
-        history: { actorRole: 'SYSTEM', reason: 'Searching for a delivery partner' },
-      });
+    if (order?.status !== ORDER_STATUS.READY_FOR_PICKUP) {
+      return false;
     }
+    await transitionLockedOrderInTx(tx, order, ORDER_STATUS.SEARCHING_RIDER, {
+      history: { actorRole: 'SYSTEM', reason: 'Searching for a delivery partner' },
+    });
+    return true;
   });
+  if (started) {
+    void publishOrderChange(orderId);
+  }
 }
 
 /** Keeps the riders MySQL currently considers eligible, in the order given (nearest first). */
@@ -535,6 +541,9 @@ export async function acceptOffer({ riderId, offerId, actorUserId }) {
     throw err;
   }
 
+  if (!result.alreadyAccepted) {
+    void publishOrderChange(ownOffer.orderId);
+  }
   return {
     alreadyAccepted: result.alreadyAccepted,
     ...(await getAssignmentView(result.assignmentId)),

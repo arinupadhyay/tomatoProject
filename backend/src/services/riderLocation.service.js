@@ -6,6 +6,8 @@ import { AppError } from '../utils/AppError.js';
 import { validateCoordinates } from '../utils/orderPricing.js';
 
 export const RIDER_LOCATION_CHANNEL = 'riders:location';
+/** One rider's updates only, so a tracking stream never receives other riders' positions. */
+export const riderLocationChannel = (riderId) => `riders:location-updates:${riderId}`;
 
 const GEO_KEY = 'riders:geo';
 const metaKey = (riderId) => `riders:location:${riderId}`;
@@ -92,7 +94,13 @@ function resolveRecordedAtMs(timestamp, nowMs) {
 /** Notifies tracking consumers. Never fails the caller, because the position is already stored. */
 export async function publishLocationChange(location) {
   try {
-    await withRedis((redis) => redis.publish(RIDER_LOCATION_CHANNEL, JSON.stringify(location)));
+    const message = JSON.stringify(location);
+    await withRedis((redis) =>
+      Promise.all([
+        redis.publish(RIDER_LOCATION_CHANNEL, message),
+        redis.publish(riderLocationChannel(location.riderId), message),
+      ]),
+    );
     return true;
   } catch {
     return false;

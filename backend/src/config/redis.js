@@ -2,6 +2,7 @@ import Redis from 'ioredis';
 import { env } from './env.js';
 
 let redisClient = null;
+let hasBeenReady = false;
 let redisStatus = env.redisUrl ? 'disconnected' : 'not_configured';
 
 /**
@@ -95,21 +96,24 @@ export function getRedisClient() {
   }
 
   if (!redisClient) {
+    hasBeenReady = false;
     redisClient = new Redis(env.redisUrl, {
       lazyConnect: true,
       connectTimeout: 5000,
       maxRetriesPerRequest: 3,
       retryStrategy(times) {
-        // Stop retrying after 3 attempts during initial failure to avoid log spam.
-        if (times > 3) {
+        // Stop retrying after 3 attempts during initial failure to avoid log spam. Once Redis has
+        // worked, keep trying, so an outage doesn't leave this process without Redis for good.
+        if (times > 3 && !hasBeenReady) {
           return null;
         }
-        return Math.min(times * 250, 1000);
+        return Math.min(times * 250, 5000);
       },
     });
 
     // Attach event listeners so unhandled 'error' events never crash the process.
     redisClient.on('ready', () => {
+      hasBeenReady = true;
       redisStatus = 'connected';
     });
     redisClient.on('end', () => {
@@ -123,6 +127,27 @@ export function getRedisClient() {
   }
 
   return redisClient;
+}
+
+/**
+ * Creates a separate connection for Pub/Sub, because a subscribed connection can't run other
+ * commands. It reconnects for as long as it is open. The caller subscribes on every 'ready' event
+ * and must disconnect it.
+ */
+export function createRedisSubscriber() {
+  const client = getRedisClient();
+  if (!client) {
+    return null;
+  }
+  const subscriber = client.duplicate({
+    lazyConnect: false,
+    autoResubscribe: false,
+    enableOfflineQueue: false,
+    retryStrategy: (times) => Math.min(times * 250, 5000),
+  });
+  // Unhandled 'error' events would crash the process. The client reconnects by itself.
+  subscriber.on('error', () => {});
+  return subscriber;
 }
 
 /**

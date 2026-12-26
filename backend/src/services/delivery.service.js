@@ -10,6 +10,7 @@ import {
   transitionLockedOrderInTx,
 } from './dispatch.service.js';
 import { cancelOpenRoutingJobsInTx } from './eta.service.js';
+import { publishOrderChange } from './trackingEvents.service.js';
 
 /** The two steps a rider may take, and what each needs the order and assignment to be first. */
 const RIDER_STEPS = {
@@ -108,6 +109,9 @@ export async function updateDeliveryStatus({ orderId, userId, targetStatus }) {
     return { assignmentId: assignment.id, alreadyApplied: false };
   });
 
+  if (!result.alreadyApplied) {
+    void publishOrderChange(orderId);
+  }
   return {
     alreadyApplied: result.alreadyApplied,
     ...(await getAssignmentView(result.assignmentId)),

@@ -5,6 +5,7 @@ import { AppError } from '../utils/AppError.js';
 import { ORDER_STATUS, isTerminalOrderStatus } from '../utils/orderStateMachine.js';
 import { computeOrderEta, coordsMatch6dp } from './eta.service.js';
 import { computeRoute } from './routing.service.js';
+import { publishOrderChange } from './trackingEvents.service.js';
 
 const DEFAULT_BASE_BACKOFF_MS = 2_000;
 const MAX_BACKOFF_MS = 60_000;
@@ -256,7 +257,7 @@ export async function executeClaimedRoutingJob(
   const routeCalculatedAt =
     fetchedDate && !Number.isNaN(fetchedDate.getTime()) ? fetchedDate : nowFn();
 
-  return prisma.$transaction(async (tx) => {
+  const outcome = await prisma.$transaction(async (tx) => {
     // 1. Canonical lock order: ALWAYS lock `orders` FIRST.
     const orderRows = await tx.$queryRaw`
       SELECT id, restaurantId, status, version, preparingAt, deliveryLat, deliveryLng,
@@ -469,6 +470,11 @@ export async function executeClaimedRoutingJob(
       isApproximate: Boolean(routeResult.isApproximate),
     };
   });
+
+  if (outcome.status === 'SUCCEEDED') {
+    void publishOrderChange(job.orderId);
+  }
+  return outcome;
 }
 
 export async function processPendingRoutingJobsBatch({
