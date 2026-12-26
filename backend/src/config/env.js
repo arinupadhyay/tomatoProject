@@ -159,6 +159,44 @@ export const env = {
     max: 300000,
     name: 'ROUTING_JOB_LEASE_MS',
   }),
+  riderLocationTtlSec: parseBoundedInt(process.env.RIDER_LOCATION_TTL_SEC, 60, {
+    min: 10,
+    max: 600,
+    name: 'RIDER_LOCATION_TTL_SEC',
+  }),
+  dispatchWorkerEnabled: process.env.DISPATCH_WORKER_ENABLED
+    ? process.env.DISPATCH_WORKER_ENABLED.trim().toLowerCase() !== 'false'
+    : true,
+  dispatchInitialRadiusM: parseBoundedInt(process.env.DISPATCH_INITIAL_RADIUS_M, 3000, {
+    min: 100,
+    max: 50000,
+    name: 'DISPATCH_INITIAL_RADIUS_M',
+  }),
+  dispatchMaxRadiusM: parseBoundedInt(process.env.DISPATCH_MAX_RADIUS_M, 10000, {
+    min: 100,
+    max: 50000,
+    name: 'DISPATCH_MAX_RADIUS_M',
+  }),
+  dispatchRadiusStepM: parseBoundedInt(process.env.DISPATCH_RADIUS_STEP_M, 2000, {
+    min: 100,
+    max: 50000,
+    name: 'DISPATCH_RADIUS_STEP_M',
+  }),
+  dispatchOfferTimeoutSec: parseBoundedInt(process.env.DISPATCH_OFFER_TIMEOUT_SEC, 30, {
+    min: 5,
+    max: 600,
+    name: 'DISPATCH_OFFER_TIMEOUT_SEC',
+  }),
+  dispatchPollIntervalMs: parseBoundedInt(process.env.DISPATCH_POLL_INTERVAL_MS, 2000, {
+    min: 500,
+    max: 60000,
+    name: 'DISPATCH_POLL_INTERVAL_MS',
+  }),
+  dispatchBatchSize: parseBoundedInt(process.env.DISPATCH_BATCH_SIZE, 50, {
+    min: 1,
+    max: 500,
+    name: 'DISPATCH_BATCH_SIZE',
+  }),
 };
 
 export const isProduction = env.nodeEnv === 'production';
@@ -236,6 +274,18 @@ export function validateRoutingConfig(config = env) {
 
   if (config.routingProvider === 'mock_routing') {
     console.warn('[Routing] Running in SIMULATED mock_routing mode — not real road routing.');
+  }
+}
+
+/**
+ * Validates dispatch settings that depend on each other. Each value's own range is checked
+ * when it is parsed.
+ */
+export function validateDispatchConfig(config = env) {
+  if (config?.dispatchMaxRadiusM < config?.dispatchInitialRadiusM) {
+    throw new Error(
+      `DISPATCH_MAX_RADIUS_M (${config.dispatchMaxRadiusM}) must be >= DISPATCH_INITIAL_RADIUS_M (${config.dispatchInitialRadiusM}).`,
+    );
   }
 }
 

@@ -1,4 +1,6 @@
 import { getPrismaClient } from '../config/mysql.js';
+import { RELEASE_TX_OPTIONS, releaseDispatchInTx } from './dispatch.service.js';
+import { wakeDispatchWorker } from './dispatchWorker.service.js';
 import {
   cancelOpenRoutingJobsInTx,
   syncOrderEtaAfterTransitionInTx,
@@ -155,7 +157,7 @@ export async function prepareRestaurantOrder({ restaurantId, orderId, auth }) {
 }
 
 export async function readyRestaurantOrder({ restaurantId, orderId, auth }) {
-  return transitionRestaurantOrder({
+  const result = await transitionRestaurantOrder({
     restaurantId,
     orderId,
     targetStatus: ORDER_STATUS.READY_FOR_PICKUP,
@@ -163,6 +165,10 @@ export async function readyRestaurantOrder({ restaurantId, orderId, auth }) {
     reason: 'Order ready for pickup',
     timestampField: 'readyAt',
   });
+  // The committed READY_FOR_PICKUP status is what triggers dispatch, so it can't be lost.
+  // Waking the worker only makes it start now rather than at its next poll.
+  wakeDispatchWorker();
+  return result;
 }
 
 export async function rejectRestaurantOrder({ restaurantId, orderId, auth, reason }) {
@@ -249,6 +255,13 @@ export async function rejectRestaurantOrder({ restaurantId, orderId, auth, reaso
       },
     });
 
+    await releaseDispatchInTx(tx, {
+      orderId,
+      targetStatus: policy.targetStatus,
+      reason,
+      now,
+    });
+
     await cancelOpenRoutingJobsInTx(tx, {
       orderId,
       reason: `Order became ${policy.targetStatus}.`,
@@ -285,5 +298,5 @@ export async function rejectRestaurantOrder({ restaurantId, orderId, auth, reaso
       order: formatOrder(order),
       refundRequest: formatRefundRequestSummary(refundRequest),
     };
-  });
+  }, RELEASE_TX_OPTIONS);
 }

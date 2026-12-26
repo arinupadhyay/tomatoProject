@@ -4,6 +4,7 @@ import { env } from '../config/env.js';
 import { getPrismaClient } from '../config/mysql.js';
 import { MenuCategory, MenuItem, RestaurantCatalog } from '../models/index.js';
 import { computeCurrentlyOpen } from './discovery.service.js';
+import { RELEASE_TX_OPTIONS, releaseDispatchInTx } from './dispatch.service.js';
 import { cancelOpenRoutingJobsInTx, initializeOrderEtaInTx } from './eta.service.js';
 import {
   acquireIdempotencyKey,
@@ -888,6 +889,13 @@ export async function cancelOrder({
       },
     });
 
+    await releaseDispatchInTx(tx, {
+      orderId,
+      targetStatus: policy.targetStatus,
+      reason,
+      now,
+    });
+
     await cancelOpenRoutingJobsInTx(tx, {
       orderId,
       reason: `Order became ${policy.targetStatus}.`,
@@ -924,7 +932,7 @@ export async function cancelOrder({
       order: formatOrder(updatedOrder),
       refundRequest: formatRefundRequestSummary(refundRequest),
     };
-  });
+  }, RELEASE_TX_OPTIONS);
 
   return result;
 }

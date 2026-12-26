@@ -57,6 +57,11 @@ export const orderIdParamSchema = {
   }),
 };
 
+export const updateDeliveryStatusSchema = {
+  params: orderIdParamSchema.params,
+  body: z.object({ status: z.enum([ORDER_STATUS.PICKED_UP, ORDER_STATUS.DELIVERED]) }).strict(),
+};
+
 export const cancelOrderSchema = {
   params: orderIdParamSchema.params,
   body: z

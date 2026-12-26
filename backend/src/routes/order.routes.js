@@ -4,6 +4,7 @@ import {
   getOrders,
   postCancelOrder,
   postCreateOrder,
+  postDeliveryStatus,
   postOrderQuote,
 } from '../controllers/order.controller.js';
 import { authenticate } from '../middleware/authenticate.js';
@@ -15,6 +16,7 @@ import {
   listOrdersSchema,
   orderIdParamSchema,
   quoteOrderSchema,
+  updateDeliveryStatusSchema,
 } from '../validators/order.validator.js';
 
 const router = Router();
@@ -48,6 +50,15 @@ router.get(
   authenticate,
   validate(orderIdParamSchema),
   getOrder,
+);
+
+// Riders only. Restaurants use /api/restaurants/:id/orders, and customers use /cancel.
+router.post(
+  '/:id/status',
+  authenticate,
+  requireRoles('RIDER'),
+  validate(updateDeliveryStatusSchema),
+  postDeliveryStatus,
 );
 
 router.post(

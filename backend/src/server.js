@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import {
   env,
   logEnvStatus,
+  validateDispatchConfig,
   validatePaymentConfig,
   validateRoutingConfig,
 } from './config/env.js';
@@ -9,20 +10,22 @@ import app from './app.js';
 import { connectMongoDB, disconnectMongoDB } from './config/mongodb.js';
 import { connectMySQL, disconnectMySQL } from './config/mysql.js';
 import { connectRedis, disconnectRedis } from './config/redis.js';
+import { startDispatchWorker } from './services/dispatchWorker.service.js';
 import { startRefundWorker } from './services/refundWorker.service.js';
 import { startRoutingWorker } from './services/routingWorker.service.js';
 
 /**
  * Dependency classification at startup:
  * - MySQL (MANDATORY): Authoritative transactional store for users, restaurants,
- *   orders, payments, refunds, ETA history, and routing jobs. Startup aborts if
+ *   orders, payments, refunds, ETA history, routing jobs, and dispatch. Startup aborts if
  *   MySQL fails to connect, and any already-connected optional stores are closed.
  * - MongoDB (OPTIONAL at boot, fail-closed per request): Catalog, menus,
  *   discovery, and checkout return 503 MONGODB_UNAVAILABLE when disconnected;
  *   order tracking, payments, webhooks, and workers remain operational.
  * - Redis (OPTIONAL at boot, fail-closed for auth sessions): Auth/session routes
  *   return 503 SESSION_STORE_UNAVAILABLE when disconnected; routing cache degrades
- *   gracefully to direct provider lookups; MySQL-backed workers keep running.
+ *   gracefully to direct provider lookups; MySQL-backed workers keep running. The
+ *   dispatch worker makes no new offers until Redis can locate riders again.
  */
 export function createServerLifecycle({
   config = env,
@@ -31,6 +34,7 @@ export function createServerLifecycle({
   logEnv = logEnvStatus,
   validatePayment = validatePaymentConfig,
   validateRouting = validateRoutingConfig,
+  validateDispatch = validateDispatchConfig,
   connectMongo = connectMongoDB,
   disconnectMongo = disconnectMongoDB,
   connectMysql = connectMySQL,
@@ -39,13 +43,15 @@ export function createServerLifecycle({
   disconnectRedisFn = disconnectRedis,
   startRefund = startRefundWorker,
   startRouting = startRoutingWorker,
-  workerStartOrder = ['refund', 'routing'],
+  startDispatch = startDispatchWorker,
+  workerStartOrder = ['refund', 'routing', 'dispatch'],
   exitFn = (code) => process.exit(code),
   shutdownTimeoutMs = 10000,
 } = {}) {
   let server = null;
   let refundWorker = null;
   let routingWorker = null;
+  let dispatchWorker = null;
   let isShuttingDown = false;
   let shutdownPromise = null;
   let connectedState = { mongo: false, mysql: false, redis: false };
@@ -67,6 +73,15 @@ export function createServerLifecycle({
       routingWorker = null;
       activeStops.push({
         name: 'Routing worker',
+        promise: Promise.resolve().then(() => worker.stop()),
+      });
+    }
+
+    if (dispatchWorker) {
+      const worker = dispatchWorker;
+      dispatchWorker = null;
+      activeStops.push({
+        name: 'Dispatch worker',
         promise: Promise.resolve().then(() => worker.stop()),
       });
     }
@@ -135,6 +150,7 @@ export function createServerLifecycle({
     logEnv();
     validatePayment();
     validateRouting(config);
+    validateDispatch(config);
 
     const [mongoResult, mysqlResult, redisResult] = await Promise.allSettled([
       connectMongo(),
@@ -197,6 +213,15 @@ export function createServerLifecycle({
             batchSize: config.routingJobBatchSize,
             leaseMs: config.routingJobLeaseMs,
           });
+        } else if (
+          workerName === 'dispatch' &&
+          config.dispatchWorkerEnabled &&
+          config.nodeEnv !== 'test'
+        ) {
+          dispatchWorker = startDispatch({
+            intervalMs: config.dispatchPollIntervalMs,
+            batchSize: config.dispatchBatchSize,
+          });
         }
       }
 
@@ -230,7 +255,13 @@ export function createServerLifecycle({
         }
       });
 
-      return { server, refundWorker, routingWorker, connectedState: { ...connectedState } };
+      return {
+        server,
+        refundWorker,
+        routingWorker,
+        dispatchWorker,
+        connectedState: { ...connectedState },
+      };
     } catch (startupError) {
       // Partial startup cleanup: stop any started workers, close any created HTTP handle,
       // and disconnect all connected stores. Preserve the original startupError.
@@ -326,7 +357,7 @@ export function createServerLifecycle({
         }
       }
 
-      // 2. Stop both workers independently and await all in-flight work.
+      // 2. Stop all workers independently and await all in-flight work.
       const workerErrors = await stopWorkers();
       shutdownErrors.push(...workerErrors);
 
@@ -360,6 +391,7 @@ export function createServerLifecycle({
       hasServer: Boolean(server),
       hasRefundWorker: Boolean(refundWorker),
       hasRoutingWorker: Boolean(routingWorker),
+      hasDispatchWorker: Boolean(dispatchWorker),
       connectedState: { ...connectedState },
     }),
   };

@@ -6,6 +6,7 @@ import healthRoutes from './health.routes.js';
 import orderRoutes from './order.routes.js';
 import paymentRoutes from './payment.routes.js';
 import restaurantRoutes from './restaurant.routes.js';
+import riderRoutes from './rider.routes.js';
 
 const router = Router();
 
@@ -16,6 +17,7 @@ router.use('/discover/restaurants', discoveryRoutes);
 router.use('/restaurants', restaurantRoutes);
 router.use('/orders', orderRoutes);
 router.use('/payments', paymentRoutes);
+router.use('/riders', riderRoutes);
 router.use('/admin', adminRoutes);
 
 export default router;

@@ -25,6 +25,8 @@
     "test:netbanking-payment": "node scripts/test-netbanking-payment.js",
     "test:refund-deadlock-retry": "node scripts/test-refund-deadlock-retry.js",
     "test:refund-db-failures": "node scripts/test-refund-db-failures.js",
+    "test:rider-dispatch": "node scripts/test-rider-dispatch.js",
+    "test:rider-delivery": "node scripts/test-rider-delivery.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate"
   },
