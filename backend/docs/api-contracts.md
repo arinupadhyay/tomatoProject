@@ -2,7 +2,7 @@
 
 All paths start with `/api`. Successful responses are `{ "status": "ok", "data": ... }`. Errors are `{ "status": "error", "code": "...", "message": "..." }`. Except for the webhook and the evaluation endpoint, every request needs `Authorization: Bearer <accessToken>`, and the token's active role decides what is allowed.
 
-Any endpoint can also answer 400 `VALIDATION_ERROR`, 401 for a missing or invalid session, and 429 `RATE_LIMITED` (120 requests per minute per IP address).
+Any endpoint can also answer 400 `VALIDATION_ERROR`, 401 for a missing or invalid session, and 429 `RATE_LIMITED` (120 requests per minute per IP address). `POST /api/auth/register`, `/login` and `/refresh` also share a stricter limit of 20 requests per 15 minutes per IP address. The tokens from `POST /api/eval/actors` don't count towards it, but refreshing them does.
 
 ## POST /api/orders/:id/status
 
@@ -210,8 +210,10 @@ The lists are shortened here. `id` is the one the other endpoints take: the ride
 
 **Security.** The endpoint only ever touches its own accounts. Their email addresses and phone numbers are ones that registration refuses, so they can't collide with a real user or be registered by someone else first. Their passwords are random and unknown, so there is no password login. The secret gives access to an admin and the restaurants appear in public listings, so use a separate database for evaluation and never point production at it.
 
-**Not confirmed.** The request fields follow the evaluator's requirements. These parts were not specified and are this project's own choice: the `X-Eval-Secret` header, the names in the response, and the dot between `t` and the body in the webhook signature.
+**Not confirmed.** The internship brief didn't specify these parts, so they are this project's own assumptions: the `X-Eval-Secret` header, the field names in the request and the response, and for the webhook the whole signing convention, including the dot between `t` and the body. The README lists them under Assumptions.
 
 ## Tests
 
-`npm run test:api-contracts` needs its own empty, migrated MySQL database and an empty Redis database, and a MongoDB server on which it creates and drops its own database. It refuses to run against the configured ones. See `scripts/lib/isolatedStores.js`.
+`npm run test:api-contracts` needs its own empty, migrated MySQL database and an empty Redis database, and a MongoDB server on which it creates and drops its own database. It refuses to run against the configured ones. See `scripts/lib/isolatedStores.js`. The README has the setup commands for Bash and PowerShell.
+
+`npm run test:order-journey` needs the same stores. It starts the real server and follows one order from these actors to the delivery.

@@ -30,6 +30,7 @@
     "test:tracking": "node scripts/test-tracking.js",
     "test:support": "node scripts/test-support.js",
     "test:api-contracts": "node scripts/test-api-contracts.js",
+    "test:order-journey": "node scripts/test-order-journey.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate"
   },
