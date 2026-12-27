@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { createAddressSchema } from '../validators/address.validator.js';
 import { loginSchema, refreshSchema, registerSchema, switchRoleSchema } from '../validators/auth.validator.js';
 import { discoverRestaurantsQuerySchema, publicMenuQuerySchema } from '../validators/discovery.validator.js';
+import { delayReportSchema } from '../validators/delay.validator.js';
 import { provisionEvalActorsSchema } from '../validators/eval.validator.js';
 import {
   cancelOrderSchema,
@@ -24,7 +25,7 @@ import { ORDER_STATUS, REQUEST_STATUS_ALIASES, toContractStatus } from '../utils
  * The OpenAPI document served at /docs. Requests are described by the same Zod schemas that
  * validate them, so the two can't differ. Responses are written by hand.
  *
- * The endpoints for managing restaurants and menus and for admins are left out.
+ * The endpoints for managing restaurants and menus and most of those for admins are left out.
  */
 
 /** What a client sends, as JSON Schema, which OpenAPI 3.1 uses directly. */
@@ -317,8 +318,18 @@ const paths = {
       tag: 'Support',
       summary: 'Ask about an order, a delay, a payment or a refund',
       roles: 'customer',
+      description: 'Every fact comes from a read-only tool call, listed in toolCalls. The fields may also be sent as question and order_id.',
       body: describe(askSupportSchema.body),
       errors: [400, 404],
+    }),
+  },
+  '/api/admin/delays': {
+    get: operation({
+      tag: 'Support',
+      summary: 'Late orders, classified by the step that held them up',
+      roles: 'admin',
+      query: describe(delayReportSchema.query),
+      errors: [400],
     }),
   },
   '/api/addresses': {
@@ -421,7 +432,7 @@ export const openApiDocument = {
     title: 'Tomato API',
     version: '0.1.0',
     description:
-      'Food delivery backend: orders, dispatch to riders, live tracking, payments and support. The endpoints for managing restaurants and menus and for admins are not listed.',
+      'Food delivery backend: orders, dispatch to riders, live tracking, payments and support. The endpoints for managing restaurants and menus and most of those for admins are not listed.',
   },
   servers: [{ url: '/' }],
   paths,

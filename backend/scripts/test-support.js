@@ -449,6 +449,75 @@ await runWithHarness(
       assert.equal((await ask('Why is it late?', cancelled)).facts.delay, null);
     });
 
+    await test('operations get late orders with the same reasons, and only admins may ask', async () => {
+      const startedAt = Date.now();
+      const at = (minutes) => new Date(startedAt + minutes * 60_000);
+      const plan = {
+        estimatedDeliveryAt: at(-25),
+        etaMinutes: 27,
+        remainingPrepSeconds: 600,
+        dispatchAllowanceSeconds: 300,
+        pickupBufferSeconds: 120,
+        restaurantToCustomerSeconds: 600,
+        etaSource: 'TEST',
+        routeSource: 'TEST',
+        triggerStatus: 'CONFIRMED',
+        orderVersion: 1,
+        isInitial: true,
+        calculatedAt: at(-60),
+      };
+      const make = (status, estimate, fields) =>
+        createOrder(status, {
+          initialEstimatedDeliveryAt: at(estimate),
+          estimatedDeliveryAt: at(estimate),
+          etaHistory: { create: plan },
+          confirmedAt: at(-60),
+          ...fields,
+        });
+      const slowKitchen = await make('PREPARING', -20, { preparingAt: at(-59) });
+      const noRider = await make('SEARCHING_RIDER', -10, { preparingAt: at(-60), readyAt: at(-50) });
+      const expected = await make('CONFIRMED', 10, { estimatedDeliveryAt: at(25) });
+      await make('PREPARING', 30, { preparingAt: at(-1) }); // on time
+      await make('PENDING_PAYMENT', -30, { confirmedAt: null });
+      await make('CANCELLED', -30, {});
+      const done = { preparingAt: at(-60), readyAt: at(-50), assignedAt: at(-48), pickedUpAt: at(-46) };
+      const slowTrip = await make('DELIVERED', -30, { ...done, deliveredAt: at(-16) });
+      await make('DELIVERED', -10, { ...done, deliveredAt: at(-16) }); // on time
+      await make('DELIVERED', -3000, { ...done, deliveredAt: at(-2900) }); // before the last day
+
+      const report = async (query = '') => {
+        const res = await api('GET', `/api/admin/delays${query}`, { token: admin.token });
+        assert.equal(res.status, 200, res.code);
+        return res.data;
+      };
+      const summary = (data) => data.orders.map((o) => [o.orderId, o.minutesLate, o.reason]);
+      const open = await report();
+      assert.deepEqual(summary(open), [
+        [slowKitchen.id, 20, 'FOOD_PREPARATION'],
+        [expected.id, 15, 'RESTAURANT_ACCEPTANCE'],
+        [noRider.id, 10, 'RIDER_SEARCH'],
+      ]);
+      assert.equal(open.totalLate, 3);
+      assert.deepEqual(open.byReason, {
+        RESTAURANT_ACCEPTANCE: 1, FOOD_PREPARATION: 1, RIDER_SEARCH: 1, RIDER_PICKUP: 0,
+        RIDER_TRAVEL: 0, UNKNOWN: 0,
+      });
+      assert.deepEqual(summary(await report('?state=DELIVERED')), [[slowTrip.id, 14, 'RIDER_TRAVEL']]);
+      const filtered = await report('?reason=RIDER_SEARCH&limit=1');
+      assert.deepEqual([filtered.orders.length, filtered.totalLate], [1, 3]);
+
+      // The customer who asks gets the same classification.
+      const { facts } = await ask('Why is my order late?', slowKitchen);
+      assert.equal(facts.delay.reason, 'FOOD_PREPARATION');
+
+      const rider = await createRider({ at: null });
+      for (const actor of [customer, owner, rider]) {
+        assert.equal((await api('GET', '/api/admin/delays', { token: actor.token })).status, 403);
+      }
+      assert.equal((await api('GET', '/api/admin/delays')).status, 401);
+      assert.equal((await api('GET', '/api/admin/delays?hours=0', { token: admin.token })).status, 400);
+    });
+
     await test('payment answers match the payment record', async () => {
       const cases = [
         ['PENDING', /pending\. We have no confirmation yet/],

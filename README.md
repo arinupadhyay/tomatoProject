@@ -203,6 +203,7 @@ The endpoint reports server status and the current state of the MySQL, MongoDB a
 | `POST /api/riders/:id/location` | The rider themselves | Sends a GPS position |
 | `GET /api/orders/:id/track` | Customer, restaurant, assigned rider, admin | Position, status and ETA: once as JSON, or live as server-sent events with `Accept: text/event-stream` or at `/track/stream` |
 | `GET /api/orders/:id` | Customer, restaurant, assigned rider, admin | Reads an order |
+| `GET /api/admin/delays` | Admin | Late orders, classified by the step that held them up |
 | `POST /api/payments/webhook` | Payment provider, signed and timestamped with `X-Signature` | Applies a payment event exactly once |
 | `POST /api/eval/actors` | Anyone while `EVAL_MODE_ENABLED=true`, off by default | Returns ready-made riders, restaurants and customers near a place |
 

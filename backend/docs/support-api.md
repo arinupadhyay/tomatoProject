@@ -118,6 +118,47 @@ Each step's recorded duration is compared with the plan behind the first estimat
 
 A step that hasn't ended counts up to now. `reason` and `overrunMinutes` are `null` when the order isn't late, and `delay` is `null` when there is no first estimate to compare with, or the order is unpaid or cancelled.
 
+### For operations
+
+`GET /api/admin/delays` lists late orders with the same classification. It needs an admin's token.
+
+| Query | Default | Values |
+| --- | --- | --- |
+| `state` | `OPEN` | `OPEN` (confirmed and not finished) or `DELIVERED` |
+| `hours` | `24` | 1 to 168, how far back `DELIVERED` looks |
+| `reason` | *(all)* | One of the reasons above |
+| `limit` | `50` | 1 to 200 |
+
+```json
+{
+  "status": "ok",
+  "data": {
+    "state": "OPEN",
+    "since": null,
+    "totalLate": 3,
+    "byReason": { "RESTAURANT_ACCEPTANCE": 1, "FOOD_PREPARATION": 1, "RIDER_SEARCH": 1, "RIDER_PICKUP": 0, "RIDER_TRAVEL": 0, "UNKNOWN": 0 },
+    "isTruncated": false,
+    "orders": [
+      {
+        "orderId": "7f0c1f0e-6a55-4d0f-9f0c-0d5a4a1f7c11",
+        "orderNumber": "TM-MJN2K1-A1B2C3",
+        "status": "PREPARING",
+        "restaurant": { "id": "51aa...", "name": "Spice Hub" },
+        "firstEstimatedDeliveryAt": "2026-12-26T15:00:00.000Z",
+        "expectedDeliveryAt": "2026-12-26T15:20:00.000Z",
+        "deliveredAt": null,
+        "minutesLate": 20,
+        "reason": "FOOD_PREPARATION",
+        "overrunMinutes": 49
+      }
+    ],
+    "generatedAt": "2026-12-26T15:20:00.000Z"
+  }
+}
+```
+
+The orders with the longest delay come first. An open order counts as late if its first estimate has passed or its stored estimate is later than the first one. That estimate can differ by a few minutes from the live one a customer sees. `byReason` and `totalLate` count all late orders, whatever `reason` and `limit` say. A report covers at most 1,000 orders; `isTruncated` is `true` if there were more.
+
 ## Errors
 
 | Status | Code | When |
@@ -159,7 +200,7 @@ To add a provider, implement `completeJson`, including its tool calls, from `src
 
 - Each question is answered on its own. There is no conversation history and no handover to a person.
 - Answers are in English. Without AI, only English keywords are recognised.
-- A delay reason names the step that took too long, not what caused it, such as traffic or a busy kitchen. It is worked out when asked and isn't stored, and there is no list of delays for operations yet.
+- A delay reason names the step that took too long, not what caused it, such as traffic or a busy kitchen. It is worked out when asked and isn't stored.
 - It can't tell whether a rider has stopped moving, only when their position was last updated.
 - Collecting cash is not recorded, so cash on delivery answers only say that no online payment was taken.
 - Order numbers typed in the question are ignored. Only `orderId` selects an order.

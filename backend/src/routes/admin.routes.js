@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { getAdminDelays } from '../controllers/delay.controller.js';
 import {
   postAdminProcessRefunds,
   postAdminRetryRefund,
@@ -8,6 +9,7 @@ import { adminVerifyRider } from '../controllers/rider.controller.js';
 import { authenticate } from '../middleware/authenticate.js';
 import { requireRoles } from '../middleware/authorize.js';
 import { validate } from '../middleware/validate.js';
+import { delayReportSchema } from '../validators/delay.validator.js';
 import {
   processRefundsSchema,
   refundIdParamsSchema,
@@ -47,6 +49,15 @@ router.post(
   requireRoles('ADMIN'),
   validate(refundIdParamsSchema),
   postAdminRetryRefund,
+);
+
+// For operations: which orders are late, and which step held each of them up.
+router.get(
+  '/delays',
+  authenticate,
+  requireRoles('ADMIN'),
+  validate(delayReportSchema),
+  getAdminDelays,
 );
 
 export default router;
