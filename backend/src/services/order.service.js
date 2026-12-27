@@ -214,9 +214,12 @@ async function buildAuthoritativeQuote({
   const prisma = requirePrisma();
   requireMongoReady();
 
-  const address = await prisma.customerAddress.findUnique({
-    where: { id: deliveryAddressId },
-  });
+  const address = deliveryAddressId
+    ? await prisma.customerAddress.findUnique({ where: { id: deliveryAddressId } })
+    : await prisma.customerAddress.findFirst({
+        where: { userId: customerId },
+        orderBy: [{ isDefault: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
+      });
   if (!address) {
     throw new AppError('Delivery address not found.', 404, 'ADDRESS_NOT_FOUND');
   }

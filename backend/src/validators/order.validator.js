@@ -18,17 +18,41 @@ const orderItemInputSchema = z.object({
   quantity: z.number().int().min(1).max(100),
 });
 
-export const quoteOrderSchema = {
-  body: z.object({
-    restaurantId: z.string().uuid('restaurantId must be a valid UUID.'),
-    deliveryAddressId: z.string().uuid('deliveryAddressId must be a valid UUID.'),
-    items: z
-      .array(orderItemInputSchema)
-      .min(1, 'Order must contain at least one item.')
-      .max(50, 'Order cannot exceed 50 line items.'),
-    notes: z.string().trim().max(500).nullable().optional(),
-  }),
+const quoteOrderBody = z.object({
+  restaurantId: z.string().uuid('restaurantId must be a valid UUID.'),
+  // Left out, the customer's default address is used.
+  deliveryAddressId: z.string().uuid('deliveryAddressId must be a valid UUID.').nullable().optional(),
+  items: z
+    .array(orderItemInputSchema)
+    .min(1, 'Order must contain at least one item.')
+    .max(50, 'Order cannot exceed 50 line items.'),
+  notes: z.string().trim().max(500).nullable().optional(),
+});
+
+const SNAKE_CASE_NAMES = {
+  restaurant_id: 'restaurantId',
+  delivery_address_id: 'deliveryAddressId',
+  payment_method: 'paymentMethod',
+  menu_item_id: 'menuItemId',
+  variant_id: 'variantId',
+  selected_option_ids: 'selectedOptionIds',
 };
+
+/** Also takes order fields in snake_case, as the internship brief writes names. */
+function expandSnakeCase(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return value;
+  }
+  const expanded = { ...value };
+  for (const [short, name] of Object.entries(SNAKE_CASE_NAMES)) {
+    // If both spellings are sent, this API's own one counts.
+    if (Object.hasOwn(value, short) && !Object.hasOwn(value, name)) expanded[name] = value[short];
+  }
+  if (Array.isArray(value.items)) expanded.items = value.items.map(expandSnakeCase);
+  return expanded;
+}
+
+export const quoteOrderSchema = { body: z.preprocess(expandSnakeCase, quoteOrderBody) };
 
 // Clients may send the legacy NETBANKING spelling; everything past validation uses the
 // Prisma PaymentMethod value NET_BANKING.
@@ -37,9 +61,11 @@ const paymentMethodSchema = z
   .transform((method) => (method === 'NETBANKING' ? 'NET_BANKING' : method));
 
 export const createOrderSchema = {
-  body: quoteOrderSchema.body.extend({
-    paymentMethod: paymentMethodSchema,
-  }),
+  body: z.preprocess(
+    expandSnakeCase,
+    // The brief's orders are paid through the webhook, so that is what leaving it out means.
+    quoteOrderBody.extend({ paymentMethod: paymentMethodSchema.default('UPI') }),
+  ),
 };
 
 export const listOrdersSchema = {

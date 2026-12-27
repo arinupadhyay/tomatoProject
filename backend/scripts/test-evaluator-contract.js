@@ -127,6 +127,33 @@ async function runTests(prisma) {
     assert.ok(placed.total > 0);
     assert.equal(await prisma.order.count(), 1);
   });
+  await test('an order can be placed with only the IDs the brief gives, in its spelling', async () => {
+    const [, customer] = actors.customers;
+    const [restaurant] = actors.restaurants;
+    // As a client that only knows the two IDs would find a dish.
+    const menu = await call('GET', `/api/discover/restaurants/${restaurant.id}/menu`);
+    assert.equal(menu.status, 200, JSON.stringify(menu.json));
+    const dishId = details.restaurants[0].menu[0].id;
+    assert.ok(JSON.stringify(menu.json).includes(dishId));
+    const key = crypto.randomUUID();
+    const send = (body, headers = { 'Idempotency-Key': key }) =>
+      call('POST', '/api/orders', { token: customer.token, headers, body });
+    const body = { restaurant_id: restaurant.id, items: [{ menu_item_id: dishId, quantity: 1 }] };
+    const placed = await send(body);
+    assert.deepEqual([placed.status, placed.json.status], [201, 'PLACED'], JSON.stringify(placed.json));
+    const { order } = placed.json.data;
+    assert.equal(order.deliveryAddressId, details.customers[1].deliveryAddressId);
+    assert.deepEqual([order.status, (await paymentOf(order.id)).method], ['PENDING_PAYMENT', 'UPI']);
+    assert.equal((await send(body)).json.id, order.id, 'a retry gets the same order');
+    const changed = await send({ ...body, items: [{ menu_item_id: dishId, quantity: 2 }] });
+    assert.deepEqual([changed.status, changed.json.code], [409, 'IDEMPOTENCY_KEY_MISMATCH']);
+    for (const incomplete of [{ ...body, items: [] }, { items: body.items }, { ...body, delivery_address_id: 'x' }]) {
+      assert.equal((await send(incomplete, { 'Idempotency-Key': crypto.randomUUID() })).status, 400);
+    }
+    assert.equal(await prisma.order.count({ where: { customerId: customer.id } }), 1);
+    await prisma.payment.deleteMany({ where: { orderId: order.id } });
+    await prisma.order.delete({ where: { id: order.id } });
+  });
   await test('without an Idempotency-Key no order is created', async () => {
     const [customer] = actors.customers;
     const res = await call('POST', '/api/orders', { token: customer.token, body: orderBody(customer) });

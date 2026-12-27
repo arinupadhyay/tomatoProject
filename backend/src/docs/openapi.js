@@ -124,7 +124,7 @@ const paths = {
       summary: 'Place an order',
       roles: 'customer',
       description:
-        'Repeating a request with the same Idempotency-Key returns the same order. Online payments keep the order waiting until the payment webhook arrives.',
+        'Repeating a request with the same Idempotency-Key returns the same order. Online payments keep the order waiting until the payment webhook arrives. Without deliveryAddressId the default address is used, and without paymentMethod UPI. The menu item IDs of a restaurant are at /api/discover/restaurants/{slugOrId}/menu. Names in snake_case, such as restaurant_id, also work.',
       headers: [
         { name: 'Idempotency-Key', in: 'header', required: true, schema: string, description: 'new for each order, the same for a retry' },
       ],

@@ -30,6 +30,22 @@ For orders, the top-level `status` uses the brief's names instead of `"ok"`. `da
 
 `npm run test:evaluator-contract` sends the brief's requests literally to a server started with `NODE_ENV=staging`.
 
+## POST /api/orders
+
+Customers only, with an `Idempotency-Key` header. The brief doesn't show the body, so its fields are this project's own:
+
+| Field | Required | Meaning |
+| --- | --- | --- |
+| `restaurantId` | yes | |
+| `items` | yes | 1 to 50 of `{ "menuItemId", "quantity" }`, optionally with `variantId` and `selectedOptionIds`. `GET /api/discover/restaurants/:id/menu` lists the menu items |
+| `deliveryAddressId` | no | One of the customer's addresses. Without it, their default one. Evaluation customers have one |
+| `paymentMethod` | no | `UPI` if left out. Also `CARD`, `NET_BANKING`, `WALLET` and `CASH_ON_DELIVERY` |
+| `notes` | no | Up to 500 characters |
+
+The names also work in snake_case, as the brief writes its own: `{"restaurant_id": "...", "items": [{"menu_item_id": "...", "quantity": 1}]}` is a complete order. If both spellings are sent, the first one in the table counts.
+
+A new order gets 201. Repeating the request with the same key returns the same order with `"replayed": true`; a different body with that key gets 409 `IDEMPOTENCY_KEY_MISMATCH`.
+
 ## POST /api/orders/:id/status
 
 Moves an order one step forward. It runs the same operations as `/api/restaurants/:id/orders/:orderId/accept`, `/ready` and `/reject`, which still work.
