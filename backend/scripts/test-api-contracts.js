@@ -36,6 +36,7 @@ await runWithHarness(
     createOffer,
     createAssignedOrder,
     getOrder,
+    getRider,
     makeOverdue,
     assertCapacityConsistent,
     customer,
@@ -457,6 +458,72 @@ await runWithHarness(
           assert.equal(hidden in res.data.order, false, hidden);
         }
       }
+    });
+
+    await test('only the assigned rider gets the delivery phone number, and only during the delivery', async () => {
+      const PHONE = '+919812345678';
+      const address = await prisma.customerAddress.create({
+        data: {
+          userId: customer.userId,
+          label: 'Home',
+          phone: PHONE,
+          addressLine1: '10 MG Road',
+          city: 'Bengaluru',
+          state: 'Karnataka',
+          postalCode: '560001',
+          latitude: 12.975,
+          longitude: 77.605,
+        },
+      });
+      const rider = await createRider({ maxCapacity: 4 });
+      const other = await createRider();
+      const hasPhone = (res) => JSON.stringify(res).includes(PHONE);
+      const track = (order, actor) => api('GET', `/api/orders/${order.id}/track`, { token: actor.token });
+
+      // An open offer doesn't show it. Accepting does.
+      const order = await createOrder('SEARCHING_RIDER', { deliveryAddressId: address.id });
+      const offer = await createOffer(order.id, rider.id);
+      const offers = await api('GET', `/api/riders/${rider.id}/offers`, { token: rider.token });
+      assert.equal(offers.data.offers[0].id, offer.id);
+      assert.equal(hasPhone(offers), false);
+      const offerPath = `/api/riders/${rider.id}/offers/${offer.id}/accept`;
+      const accepted = await api('POST', offerPath, { token: rider.token, body: {} });
+      assert.equal(accepted.data.order.dropoff.phone, PHONE);
+
+      // Nobody else gets it from the order, and tracking shows it to nobody.
+      assert.equal((await readOrder(order, rider)).data.order.dropoff.phone, PHONE);
+      assert.deepEqual(outcome(await readOrder(order, other)), [403, 'FORBIDDEN']);
+      assert.equal(hasPhone(await readOrder(order, owner)), false);
+      assert.equal(hasPhone(await track(order, rider)), false);
+
+      const pickedUp = await setStatus(order, rider, 'PICKED_UP');
+      assert.equal(pickedUp.data.order.dropoff.phone, PHONE);
+      const delivered = await setStatus(order, rider, 'DELIVERED');
+      const repeated = await setStatus(order, rider, 'DELIVERED');
+      for (const res of [delivered, repeated]) {
+        assert.deepEqual([res.status, res.data.order.dropoff.phone], [200, null]);
+        assert.equal(hasPhone(res), false);
+      }
+      assert.deepEqual(outcome(await readOrder(order, rider)), [403, 'FORBIDDEN']);
+
+      // After a transfer only the new rider has it.
+      const transferred = await createAssignedOrder(rider, { deliveryAddressId: address.id });
+      await prisma.deliveryAssignment.updateMany({
+        where: { orderId: transferred.id },
+        data: { status: 'REASSIGNED', activeOrderKey: null },
+      });
+      await prisma.deliveryAssignment.create({
+        data: { orderId: transferred.id, riderProfileId: other.id, activeOrderKey: transferred.id },
+      });
+      assert.deepEqual(outcome(await readOrder(transferred, rider)), [403, 'FORBIDDEN']);
+      assert.equal((await readOrder(transferred, other)).data.order.dropoff.phone, PHONE);
+
+      // Without a number on the address there is none. The account's own number is not used.
+      await prisma.customerAddress.update({ where: { id: address.id }, data: { phone: null } });
+      const account = await prisma.user.findUnique({ where: { id: customer.userId } });
+      const withoutPhone = await readOrder(transferred, other);
+      assert.equal(withoutPhone.data.order.dropoff.phone, null);
+      assert.equal(JSON.stringify(withoutPhone).includes(account.phone), false);
     });
 
     await test('unassigned riders cannot read it, not even with an open offer', async () => {
@@ -1052,7 +1119,8 @@ await runWithHarness(
         });
         assert.equal(accepted.status, 200);
 
-        // Asking again during the delivery keeps the capacity valid and the delivery untouched.
+        // Asking again during the delivery returns another, free rider and leaves this one alone.
+        const before = await getRider(rider.id);
         const during = await requestActors({
           ...EVAL_REQUEST,
           riders: 1,
@@ -1060,14 +1128,64 @@ await runWithHarness(
           customers: 1,
           rider_capacity: 1,
         });
-        assert.deepEqual([during.data.riders[0].id, during.data.riders[0].capacity], [rider.id, 1]);
-        assert.equal(await assertCapacityConsistent(rider.id), 1);
+        assert.notEqual(during.data.riders[0].id, rider.id);
+        assert.equal(during.data.customers[0].id, buyer.id);
+        assert.deepEqual(await getRider(rider.id), before);
 
+        // The first token still finishes the delivery.
         for (const status of ['PICKED_UP', 'DELIVERED']) {
           assert.equal((await setStatus(order, rider, status)).status, 200);
         }
         const seenByAdmin = await readOrder(order, data.admin);
         assert.deepEqual([seenByAdmin.status, seenByAdmin.data.order.status], [200, 'DELIVERED']);
+      });
+
+      await evalTest('abandoned deliveries never leave a repeated request without free riders', async () => {
+        const request = { ...EVAL_REQUEST, restaurants: 0, customers: 0 };
+        const first = (await requestActors(request)).data.riders;
+
+        // One rider is left full, one half full, and one offline with a changed capacity.
+        const abandoned = [
+          await createAssignedOrder(first[0]),
+          await createAssignedOrder(first[0]),
+          await createAssignedOrder(first[1]),
+        ];
+        await prisma.riderProfile.update({
+          where: { id: first[2].id },
+          data: { availability: 'OFFLINE', maxCapacity: 7 },
+        });
+        const busyBefore = await Promise.all([getRider(first[0].id), getRider(first[1].id)]);
+
+        const [again, simultaneous] = await Promise.all([requestActors(request), requestActors(request)]);
+        assert.deepEqual([again.status, simultaneous.status], [200, 200], again.text + simultaneous.text);
+        assert.deepEqual(idsOf(simultaneous.data), idsOf(again.data));
+        const { riders } = again.data;
+        assert.equal(new Set(riders.map((r) => r.id)).size, 3);
+        assert.equal(riders[0].id, first[2].id, 'the free rider is used again');
+        const online = await findNearbyRiders({
+          latitude: request.near.lat,
+          longitude: request.near.lng,
+          radiusMeters: 1100,
+        });
+        for (const { id } of riders) {
+          const { availability, maxCapacity, activeOrderCount } = await getRider(id);
+          assert.deepEqual([availability, maxCapacity, activeOrderCount], ['AVAILABLE', 2, 0]);
+          assert.ok(online.some((r) => r.riderId === id), 'free riders are online');
+        }
+
+        // The deliveries and their riders are untouched.
+        assert.deepEqual(await Promise.all([getRider(first[0].id), getRider(first[1].id)]), busyBefore);
+        for (const { id } of abandoned) {
+          const order = await getOrder(id);
+          assert.deepEqual([order.status, order.assignments[0].activeOrderKey], ['RIDER_ASSIGNED', id]);
+        }
+
+        // Once a delivery is over, its rider is available for the next request again.
+        for (const { id } of abandoned) {
+          const path = `/api/orders/${id}/cancel`;
+          assert.equal((await api('POST', path, { token: admin.token, body: { reason: 'Test' } })).status, 200);
+        }
+        assert.deepEqual((await requestActors(request)).data.riders.map((r) => r.id), first.map((r) => r.id));
       });
 
       await evalTest('the admin is the only one, and an admin decision about an actor is kept', async () => {

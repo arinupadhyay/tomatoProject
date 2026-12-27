@@ -449,11 +449,23 @@ async function findOwnOffer(riderId, offerId) {
   return offer;
 }
 
-/** What the assigned rider sees. Callers must have checked that the assignment is theirs. */
+/**
+ * What the assigned rider sees. Callers must have checked that the assignment is theirs.
+ *
+ * The phone number is the one saved with the delivery address, and is only there while this
+ * assignment is active: activeOrderKey is cleared when it is delivered, cancelled or reassigned.
+ */
 export async function getAssignmentView(assignmentId) {
   const assignment = await requirePrisma().deliveryAssignment.findUnique({
     where: { id: assignmentId },
-    include: { order: { include: { restaurant: { select: PICKUP_SELECT } } } },
+    include: {
+      order: {
+        include: {
+          restaurant: { select: PICKUP_SELECT },
+          deliveryAddress: { select: { phone: true } },
+        },
+      },
+    },
   });
   const { order } = assignment;
   return {
@@ -475,6 +487,7 @@ export async function getAssignmentView(assignmentId) {
       pickup: formatPickup(order.restaurant),
       dropoff: {
         address: order.deliveryAddressSnapshot,
+        phone: assignment.activeOrderKey ? (order.deliveryAddress?.phone ?? null) : null,
         latitude: Number(order.deliveryLat),
         longitude: Number(order.deliveryLng),
       },

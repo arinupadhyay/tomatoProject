@@ -1,10 +1,12 @@
+// Must stay first: refuses anything but throwaway stores, before any app module reads the env.
+import { claimIsolatedStores, releaseIsolatedStores } from './lib/isolatedStores.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
 import mongoose from 'mongoose';
 import { env } from '../src/config/env.js';
 import { connectMySQL, disconnectMySQL, getPrismaClient } from '../src/config/mysql.js';
-import { connectRedis, disconnectRedis } from '../src/config/redis.js';
+import { connectRedis, disconnectRedis, getRedisClient } from '../src/config/redis.js';
 import app from '../src/app.js';
 import { mockPaymentGateway } from '../src/gateways/mockPayment.gateway.js';
 import { MenuCategory, MenuItem, RestaurantCatalog } from '../src/models/index.js';
@@ -67,6 +69,7 @@ async function runTests() {
 
   assert.equal(await connectMySQL(), true, 'MySQL must be connected');
   assert.equal(await connectRedis(), true, 'Redis must be connected');
+  await claimIsolatedStores({ prisma: getPrismaClient(), redis: getRedisClient() });
 
   const prisma = getPrismaClient();
   const suffix = crypto.randomBytes(4).toString('hex');
@@ -612,6 +615,7 @@ async function runTests() {
       await revokeUserSession(sess.userId, sess.familyId).catch(() => {});
     }
 
+    await releaseIsolatedStores(getRedisClient());
     await disconnectRedis();
     await disconnectMySQL();
   }

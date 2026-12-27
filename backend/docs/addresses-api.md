@@ -15,7 +15,7 @@ Both need a customer's access token: `Authorization: Bearer <accessToken>`, with
 | `latitude` | yes | Number from -90 to 90 |
 | `longitude` | yes | Number from -180 to 180 |
 | `recipientName` | no | 1 to 120 characters, or `null` |
-| `phone` | no | 7 to 15 digits with an optional leading `+`, or `null` |
+| `phone` | no | 7 to 15 digits, not starting with 0, with an optional leading `+`, or `null`. Shown to the rider while they deliver an order to this address |
 | `addressLine2` | no | 1 to 255 characters, or `null` |
 | `isDefault` | no | `true` or `false` |
 

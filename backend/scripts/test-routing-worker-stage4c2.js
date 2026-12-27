@@ -1,3 +1,5 @@
+// Must stay first: refuses anything but throwaway stores, before any app module reads the env.
+import { claimIsolatedDatabase } from './lib/isolatedStores.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import '../src/config/env.js';
@@ -37,6 +39,7 @@ async function runTests() {
   console.log('2. [INTEGRATION - MYSQL] Live MySQL routing worker tests...');
   const ok = await connectMySQL();
   assert.equal(ok, true, 'MySQL must be connected');
+  await claimIsolatedDatabase(getPrismaClient());
   const prisma = getPrismaClient();
   const suffix = crypto.randomBytes(4).toString('hex');
 

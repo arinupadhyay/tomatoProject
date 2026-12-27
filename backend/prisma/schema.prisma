@@ -310,7 +310,8 @@ model Order {
   deliveryAddressId String? @db.Char(36)
 
   // Immutable delivery destination snapshot captured when the order is placed.
-  deliveryAddressSnapshot String  @db.VarChar(500)
+  // Must fit every CustomerAddress text field at its full length (884 characters today).
+  deliveryAddressSnapshot String  @db.VarChar(1000)
   deliveryLat             Decimal @db.Decimal(9, 6)
   deliveryLng             Decimal @db.Decimal(9, 6)
 

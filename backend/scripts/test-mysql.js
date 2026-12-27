@@ -1,13 +1,7 @@
-import { env } from '../src/config/env.js';
+import './lib/isolatedStores.js'; // must stay first: connects to TEST_DATABASE_URL, and only reads
 import { connectMySQL, disconnectMySQL } from '../src/config/mysql.js';
 
 async function runMySQLConnectionTest() {
-  if (!env.mysqlUrl) {
-    console.error('[Test] DATABASE_URL is not set in backend/.env. Aborting test.');
-    process.exitCode = 1;
-    return;
-  }
-
   try {
     console.log('[Test] Testing MySQL connection via Prisma...');
     const connected = await connectMySQL();

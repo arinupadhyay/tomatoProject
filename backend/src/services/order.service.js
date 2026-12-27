@@ -55,6 +55,7 @@ function requireMongoReady() {
   }
 }
 
+/** The whole address. orders.deliveryAddressSnapshot fits every field at its full length. */
 function formatAddressSnapshot(address) {
   const parts = [
     address.label ? `[${address.label}]` : null,
@@ -65,7 +66,7 @@ function formatAddressSnapshot(address) {
     address.state,
     address.postalCode,
   ].filter(Boolean);
-  return parts.join(', ').slice(0, 500);
+  return parts.join(', ');
 }
 
 function generateOrderNumber() {

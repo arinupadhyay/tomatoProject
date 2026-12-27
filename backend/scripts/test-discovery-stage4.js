@@ -1,3 +1,5 @@
+// Must stay first: refuses anything but throwaway stores, before any app module reads the env.
+import { claimIsolatedStores, releaseIsolatedStores } from './lib/isolatedStores.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import http from 'node:http';
@@ -117,6 +119,7 @@ async function runDiscoveryTests() {
   const redisOk = await connectRedis();
   assert.equal(mysqlOk, true);
   assert.equal(redisOk, true);
+  await claimIsolatedStores({ prisma: getPrismaClient(), redis: getRedisClient() });
 
   const prisma = getPrismaClient();
   const redis = getRedisClient();
@@ -780,6 +783,7 @@ async function runDiscoveryTests() {
       await prisma.user.delete({ where: { id: uId } }).catch(() => {});
     }
     await redis.del('rl:auth:127.0.0.1', 'rl:api:127.0.0.1', 'rl:auth:::ffff:127.0.0.1', 'rl:api:::ffff:127.0.0.1');
+    await releaseIsolatedStores(getRedisClient());
     await disconnectRedis();
     await disconnectMySQL();
   }

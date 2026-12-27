@@ -32,6 +32,7 @@
     "test:addresses": "node scripts/test-addresses.js",
     "test:api-contracts": "node scripts/test-api-contracts.js",
     "test:order-journey": "node scripts/test-order-journey.js",
+    "test:isolation-guard": "node scripts/test-isolation-guard.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate"
   },

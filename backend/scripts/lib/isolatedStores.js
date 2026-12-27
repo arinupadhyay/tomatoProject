@@ -1,7 +1,8 @@
 /**
  * Keeps destructive tests away from any MySQL or Redis that isn't set aside for them.
  *
- * Tests that import this read ONLY these variables, never DATABASE_URL or REDIS_URL:
+ * Every test suite imports this first. They read ONLY these variables, never DATABASE_URL,
+ * REDIS_URL or MONGODB_URI:
  *   ISOLATED_TEST_STORES=yes     your statement that both stores below are throwaway
  *   TEST_DATABASE_URL            a migrated, empty MySQL database
  *   TEST_REDIS_URL               an empty Redis database, with its number (redis://host:6379/15)
@@ -103,8 +104,8 @@ export async function connectScratchMongo() {
   };
 }
 
-/** Checks that both stores really are empty, then marks the Redis database as this run's own. */
-export async function claimIsolatedStores({ prisma, redis }) {
+/** Checks that the MySQL database really is empty. Enough on its own for tests without Redis. */
+export async function claimIsolatedDatabase(prisma) {
   const [users, restaurants, orders] = await Promise.all([
     prisma.user.count(),
     prisma.restaurant.count(),
@@ -113,6 +114,11 @@ export async function claimIsolatedStores({ prisma, redis }) {
   if (users + restaurants + orders > 0) {
     throw refuse('the MySQL database at TEST_DATABASE_URL is not empty.');
   }
+}
+
+/** Checks that both stores really are empty, then marks the Redis database as this run's own. */
+export async function claimIsolatedStores({ prisma, redis }) {
+  await claimIsolatedDatabase(prisma);
   if ((await redis.dbsize()) > 0) {
     throw refuse('the Redis database at TEST_REDIS_URL is not empty.');
   }

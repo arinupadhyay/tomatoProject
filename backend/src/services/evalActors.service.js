@@ -137,7 +137,8 @@ async function prepareRider(profile, capacity, start) {
         ? {}
         : {
             availability: 'AVAILABLE',
-            // The database refuses a capacity below the deliveries the rider already has.
+            // The rider may have accepted an order since they were picked, and the database
+            // refuses a capacity below their deliveries.
             maxCapacity: Math.max(capacity, current.activeOrderCount),
           },
   });
@@ -156,10 +157,28 @@ async function prepareRider(profile, capacity, start) {
   return rider;
 }
 
-async function buildInBatches(count, build) {
-  const numbers = Array.from({ length: count }, (_, i) => i + 1);
+/**
+ * The lowest actor numbers whose riders have no unfinished delivery. A delivery may be from an
+ * earlier run or still in progress, and nothing here can tell. So a rider who has one is left
+ * exactly as they are, and the next number takes their place with all its capacity free.
+ */
+async function pickFreeRiderNumbers(prisma, area, count) {
+  const prefix = `eval-r-${area}-`;
+  const busyRiders = await prisma.riderProfile.findMany({
+    where: { activeOrderCount: { gt: 0 }, user: { email: { startsWith: prefix } } },
+    select: { user: { select: { email: true } } },
+  });
+  const busy = new Set(busyRiders.map(({ user }) => Number.parseInt(user.email.slice(prefix.length), 10)));
+  return numbersUpTo(count + busy.size)
+    .filter((number) => !busy.has(number))
+    .slice(0, count);
+}
+
+const numbersUpTo = (count) => Array.from({ length: count }, (_, i) => i + 1);
+
+async function buildInBatches(numbers, build) {
   const results = [];
-  for (let i = 0; i < count; i += BATCH_SIZE) {
+  for (let i = 0; i < numbers.length; i += BATCH_SIZE) {
     results.push(...(await Promise.all(numbers.slice(i, i + BATCH_SIZE).map(build))));
   }
   return results;
@@ -170,7 +189,8 @@ async function buildInBatches(count, build) {
  *
  * The point is part of each actor's name: asking again for the same point returns the same actors,
  * and another point gets its own, so restaurants with orders never move. A larger count adds
- * actors. The one admin is shared. Must only be reachable through requireEvalAccess.
+ * actors. Riders with an unfinished delivery are replaced, see pickFreeRiderNumbers. The one admin
+ * is shared. Must only be reachable through requireEvalAccess.
  */
 export async function provisionEvalActors({
   riders,
@@ -218,7 +238,7 @@ export async function provisionEvalActors({
 
   const admin = await actor({ key: 'admin', role: 'ADMIN', fullName: 'Evaluation Admin' });
 
-  const restaurantActors = await buildInBatches(restaurants, async (number) => {
+  const restaurantActors = await buildInBatches(numbersUpTo(restaurants), async (number) => {
     const { user, credentials } = await actor({
       key: `o-${area}-${number}`,
       role: 'RESTAURANT_OWNER',
@@ -252,7 +272,8 @@ export async function provisionEvalActors({
     };
   });
 
-  const riderActors = await buildInBatches(riders, async (number) => {
+  const riderNumbers = await pickFreeRiderNumbers(prisma, area, riders);
+  const riderActors = await buildInBatches(riderNumbers, async (number) => {
     const start = placeNear(near, 'rider', number);
     const { user, credentials } = await actor({
       key: `r-${area}-${number}`,
@@ -282,7 +303,7 @@ export async function provisionEvalActors({
     };
   });
 
-  const customerActors = await buildInBatches(customers, async (number) => {
+  const customerActors = await buildInBatches(numbersUpTo(customers), async (number) => {
     const { user, credentials } = await actor({
       key: `c-${area}-${number}`,
       role: 'CUSTOMER',

@@ -1,3 +1,4 @@
+import './lib/isolatedStores.js'; // must stay first: this suite only uses fakes, and never the app's stores
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';

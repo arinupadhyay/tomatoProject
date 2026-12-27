@@ -87,7 +87,9 @@ An offer whose time is up is reported as `EXPIRED` at once, even if the worker h
 
 A rider's access starts when they accept the offer and ends when the delivery is finished, cancelled or given to someone else. An open offer gives no access. `GET /api/orders/:id/track` is more generous, as before: the last assigned rider can still open it after the delivery.
 
-Riders get what the delivery needs: `pickup`, `dropoff`, `notes`, `items`, `totalAmount`, the `payment` method and status, and their `assignment`. Account IDs, payment references, refunds and history are left out.
+Riders get what the delivery needs: `pickup`, `dropoff` (the full address, position and `phone`), `notes`, `items`, `totalAmount`, the `payment` method and status, and their `assignment`. Account IDs, payment references, refunds and history are left out.
+
+`dropoff.phone` is the number saved with the delivery address, or `null` if it has none. The customer's account number is never used instead. Only the rider who has the active assignment gets it, from here, from accepting the offer and from `PICKED_UP`. It is `null` in the answer to `DELIVERED`, and it is not in offers, tracking, or what restaurants and admins read.
 
 Errors: 403 `FORBIDDEN`, 404 `ORDER_NOT_FOUND`. Riders get 403 for unknown orders too, so they can't find out which IDs exist.
 
@@ -199,7 +201,9 @@ The lists are shortened here. `id` is the one the other endpoints take: the ride
 - Riders are verified, available and online at `location`, their starting position. Being online lasts `RIDER_LOCATION_TTL_SEC` (60 seconds). After that a rider needs a position update from `POST /api/riders/:id/location`, or another call to this endpoint.
 - Customers have a saved address, `deliveryAddressId`, for placing orders. They can save more with [POST /api/addresses](addresses-api.md).
 
-**Repeated and simultaneous requests** return the same actors with new sessions. A larger count adds actors and a smaller one returns fewer; nothing is deleted. Each call makes riders available again with the requested capacity, but never below the deliveries they already have. A different centre has its own riders, restaurants and customers, so existing ones never move. There is one admin for all of them. If MySQL is reset but MongoDB is not, new restaurants replace the old catalog entries. Actors an admin has suspended, unverified or disabled stay that way.
+**Repeated and simultaneous requests** return the same actors with new sessions. A larger count adds actors and a smaller one returns fewer; nothing is deleted. Each call makes riders available again with the requested capacity.
+
+**Riders with an unfinished delivery are not returned again.** The endpoint can't tell a delivery that an earlier run abandoned from one that is still going on, so it changes neither the delivery nor its rider, and returns another rider with all capacity free instead. The earlier tokens keep working, so a delivery can be finished with them. When it is finished or cancelled, its rider is used again. To keep riders online during a run, send positions to `POST /api/riders/:id/location` rather than calling this endpoint again. A different centre has its own riders, restaurants and customers, so existing ones never move. There is one admin for all of them. If MySQL is reset but MongoDB is not, new restaurants replace the old catalog entries. Actors an admin has suspended, unverified or disabled stay that way.
 
 | Status | Code | When |
 | --- | --- | --- |

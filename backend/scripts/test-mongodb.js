@@ -1,6 +1,5 @@
+import { connectScratchMongo } from './lib/isolatedStores.js'; // must stay first
 import mongoose from 'mongoose';
-import { env } from '../src/config/env.js';
-import { connectMongoDB } from '../src/config/mongodb.js';
 
 const COLLECTION_NAME = 'tomato_connection_tests';
 
@@ -22,26 +21,17 @@ const ConnectionTest =
   mongoose.model('TomatoConnectionTest', connectionTestSchema);
 
 async function runMongoDBCrudTest() {
-  if (!env.mongoUri) {
-    console.error('[Test] MONGODB_URI is not set in backend/.env. Aborting test.');
-    process.exitCode = 1;
-    return;
-  }
-
   let currentStep = 'connect';
   let insertOk = false;
   let retrieveOk = false;
   let verifyOk = false;
   let deleteOk = false;
+  let dropScratchMongo;
 
   try {
-    // 1. Connect to MongoDB using the shared connection helper (reuses env.mongoUri + safe diagnostics).
+    // 1. Connect to a new, randomly named database on the TEST_MONGODB_URI server.
     console.log('[Test] Connecting to MongoDB...');
-    const connected = await connectMongoDB();
-    if (!connected) {
-      process.exitCode = 1;
-      return;
-    }
+    dropScratchMongo = await connectScratchMongo();
     console.log('[Test] Connected to MongoDB.');
 
     // 2. Insert a temporary test document.
@@ -99,12 +89,13 @@ async function runMongoDBCrudTest() {
     // Log only safe error metadata so credentials, hosts, or connection strings are never exposed.
     const errorCode = error.code ? ` (code: ${error.code})` : '';
     console.error(`[Test] FAILED during "${currentStep}": ${error.name}${errorCode}`);
+    if (/^Refusing /.test(error.message)) console.error(error.message);
     process.exitCode = 1;
   } finally {
     // Always close the MongoDB connection, even if an error occurred.
     if (mongoose.connection.readyState !== 0) {
       try {
-        await mongoose.disconnect();
+        await (dropScratchMongo ?? (() => mongoose.disconnect()))();
         console.log('[Test] Disconnected from MongoDB.');
       } catch (disconnectError) {
         console.error(`[Test] Error while disconnecting: ${disconnectError.name}`);

@@ -261,7 +261,7 @@ See [backend/docs/support-api.md](backend/docs/support-api.md) for all fields, e
 
 One command runs the whole journey against the real server process, with its workers: evaluation actors, order, signed payment webhook, preparation, offers with a rejection and an expiry, simultaneous acceptance, rider capacity, GPS, tracking, live events, ETA, delivery and support answers.
 
-It needs its own stores, separate from the ones in `backend/.env`: a new MySQL database, an empty Redis database and a MongoDB server. Name them only in the `TEST_...` variables below, **never in `backend/.env`**. The test refuses to run if a `TEST_...` store is also the configured one.
+Like every test suite, it needs its own stores, separate from the ones in `backend/.env`: a new MySQL database, an empty Redis database and a MongoDB server. Name them only in the `TEST_...` variables below, **never in `backend/.env`**. The test refuses to run if a `TEST_...` store is also the configured one.
 
 `migrate deploy` reads only `DATABASE_URL`, so these commands set it to the test database for that one step. A variable set in the terminal wins over `backend/.env`. The step creates the MySQL database if it doesn't exist and the user is allowed to.
 
@@ -299,7 +299,7 @@ To walk through it by hand, start the server with `EVAL_MODE_ENABLED=true`, an `
 2. The customer places the order with `POST /api/orders`, an `Idempotency-Key` header and this body: `{"restaurantId": "...", "deliveryAddressId": "...", "items": [{"menuItemId": "...", "quantity": 1}], "paymentMethod": "UPI"}`.
 3. The customer calls `POST /api/payments/initiate` with `{"orderId": "..."}`. Send a signed `payment.captured` event with the returned `providerOrderId` and `amountPaise` to `POST /api/payments/webhook`. The order is now `CONFIRMED`.
 4. The restaurant sends `PREPARING`, then `READY_FOR_PICKUP`, to `POST /api/orders/:id/status`.
-5. The nearest rider sees the offer in `GET /api/riders/:id/offers` and accepts it within 30 seconds. Riders who sent no position for 60 seconds get no offers: call the first endpoint again, or `POST /api/riders/:id/location`.
+5. The nearest rider sees the offer in `GET /api/riders/:id/offers` and accepts it within 30 seconds. Riders who sent no position for 60 seconds get no offers: call the first endpoint again before anyone has accepted, or `POST /api/riders/:id/location`.
 6. The customer opens `GET /api/orders/:id/track/stream` while the rider sends positions.
 7. The rider sends `PICKED_UP`, then `DELIVERED`, to `POST /api/orders/:id/status`.
 8. The customer reads `GET /api/orders/:id` and asks `POST /api/support/ask`.
@@ -308,12 +308,19 @@ To walk through it by hand, start the server with `EVAL_MODE_ENABLED=true`, an `
 
 ## Tests
 
-Each suite is `npm --prefix backend run test:<name>`; [backend/package.json](backend/package.json) lists them all. There are two kinds:
+Each suite is `npm --prefix backend run test:<name>`; [backend/package.json](backend/package.json) lists them all.
 
-- `order-journey`, `api-contracts`, `addresses`, `rider-dispatch`, `rider-delivery`, `tracking` and `support` only use the `TEST_...` stores shown above. Only the first three need MongoDB.
-- **All other suites use `DATABASE_URL`, `REDIS_URL` and `MONGODB_URI`, and change data there.** Point these at throwaway databases first, by setting them in the terminal, which wins over `backend/.env`. Never run them on real data.
+**Every suite only uses the `TEST_...` stores shown above, never `DATABASE_URL`, `REDIS_URL` or `MONGODB_URI`.** It refuses to run, before it changes anything, if
 
-Use a new MySQL database and an empty Redis database for each suite.
+- `ISOLATED_TEST_STORES=yes`, `TEST_DATABASE_URL` or `TEST_REDIS_URL` is missing,
+- a test store is also the one the app is configured to use, or `NODE_ENV` is `production`, or
+- the MySQL or Redis database it is about to change already contains data.
+
+`order-journey`, `api-contracts`, `addresses` and `mongodb` also need `TEST_MONGODB_URI`, and use a new, randomly named database there. `isolation-guard` starts all other suites with unsafe settings and checks that each one refuses.
+
+Use a new MySQL database and an empty Redis database for each suite. To check the stores in `backend/.env` instead, start the server and open `/api/health`.
+
+Suites for sign-in, orders and payments also need `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` and `PAYMENT_WEBHOOK_SECRET`, in the terminal or in `backend/.env`. Any random values will do.
 
 ## Assumptions
 
@@ -327,12 +334,16 @@ These details were not confirmed by the internship brief. They are this project'
 
 - **Payments are simulated.** `mock_gateway` is the only payment provider. No money moves. It keeps its orders, payments and refunds in the memory of one server process, so they are lost on a restart and not shared between processes. Orders and payments in MySQL are not affected.
 - **The backend can't run with `NODE_ENV=production` yet**, because the simulated gateway is refused there and no real one exists.
+- **There is no way to create the first admin** outside evaluation mode. Only an admin can approve restaurants and riders, so a real deployment needs one.
 - **Routes are simulated by default.** `mock_routing` estimates from the straight-line distance, and such ETAs are marked `isApproximate`. The `google_routes` adapter has only been tested with simulated Google responses.
 - **No load test has been done.** There is no verified benchmark for 50,000 orders per day or any other volume.
+- **Orders placed before the migration `widen_order_address_snapshot`** keep their stored address. If it was longer than 500 characters, its end was cut off and is not restored.
 - **Saved addresses can't be edited or deleted** through the API yet, only listed and added.
 - **Rate limits:** an evaluator sending everything from one IP address can reach them and gets 429 `RATE_LIMITED`.
-  - All endpoints together: 120 requests per minute per IP address.
+  - All endpoints together: 120 requests per minute per IP address. This is fixed in the code, not a setting.
   - `POST /api/auth/register`, `/login` and `/refresh` together: 20 requests per 15 minutes per IP address. Tokens from `POST /api/eval/actors` don't count towards this.
+  - The counts are kept in Redis and shared by all backend processes that use it. Without Redis each process counts for itself, so the total allowed grows with the number of processes.
+  - Behind a reverse proxy, `TRUST_PROXY` must be set, or all clients share one limit.
 - **Cash on delivery** payments stay `PENDING` after the delivery.
 - **Refunds:** a refund the provider never settles stays in progress, without an alert.
 - **Frontend:** only a starter page. The order journey is available through the API.

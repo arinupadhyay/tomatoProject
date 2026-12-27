@@ -214,6 +214,25 @@ await runWithHarness('customer address', async ({ prisma, test, api, baseUrl, cr
           assert.ok(order.deliveryAddressSnapshot.includes(part), part);
         }
 
+        // The longest address that can be saved arrives whole, down to the postcode at the end.
+        const longest = {
+          label: 'L'.repeat(60),
+          recipientName: 'R'.repeat(120),
+          addressLine1: 'A'.repeat(255),
+          addressLine2: 'B'.repeat(255),
+          city: 'C'.repeat(80),
+          state: 'S'.repeat(80),
+          postalCode: 'P'.repeat(20),
+        };
+        const saved = await save(buyer, { ...HOME, ...longest });
+        assert.equal(saved.status, 201);
+        const toLongest = await placeOrder(buyer, saved.data.address.id);
+        assert.equal(toLongest.status, 201);
+        const { label, ...rest } = longest;
+        const stored = await prisma.order.findUnique({ where: { id: toLongest.data.order.id } });
+        assert.equal(stored.deliveryAddressSnapshot, [`[${label}]`, ...Object.values(rest)].join(', '));
+        assert.equal(toLongest.data.order.deliveryAddressSnapshot, stored.deliveryAddressSnapshot);
+
         // Nobody can order to somebody else's address, in either direction.
         assert.deepEqual(outcome(await placeOrder(evalCustomer, address.id)), [403, 'FORBIDDEN']);
         assert.deepEqual(outcome(await placeOrder(buyer, evalCustomer.deliveryAddressId)), [403, 'FORBIDDEN']);
@@ -222,7 +241,7 @@ await runWithHarness('customer address', async ({ prisma, test, api, baseUrl, cr
         // The evaluation customer's own address still works, and the new endpoint lists it.
         assert.deepEqual((await list(evalCustomer)).map((a) => a.id), [evalCustomer.deliveryAddressId]);
         assert.equal((await placeOrder(evalCustomer, evalCustomer.deliveryAddressId)).status, 201);
-        assert.equal(await prisma.order.count(), 2);
+        assert.equal(await prisma.order.count(), 3);
       } finally {
         env.evalModeEnabled = false;
         env.evalSecret = '';

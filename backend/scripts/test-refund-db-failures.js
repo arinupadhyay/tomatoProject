@@ -1,3 +1,5 @@
+// Must stay first: refuses anything but throwaway stores, before any app module reads the env.
+import { claimIsolatedDatabase } from './lib/isolatedStores.js';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { Prisma, PrismaClient } from '@prisma/client';
@@ -47,6 +49,7 @@ async function runTests() {
   assert.equal(process.env.NODE_ENV, 'test', 'Run this suite with NODE_ENV=test only');
   mockPaymentGateway.reset();
   assert.equal(await connectMySQL(), true, 'MySQL must be connected');
+  await claimIsolatedDatabase(getPrismaClient());
 
   const prisma = getPrismaClient();
   const realTransaction = prisma.$transaction.bind(prisma);
