@@ -245,6 +245,11 @@ export const env = {
     max: 20000,
     name: 'AI_SUPPORT_TIMEOUT_MS',
   }),
+  apiRateLimitPerMin: parseBoundedInt(process.env.API_RATE_LIMIT_PER_MIN, 120, {
+    min: 10,
+    max: 100_000,
+    name: 'API_RATE_LIMIT_PER_MIN',
+  }),
   supportRateLimitPerMin: parseBoundedInt(process.env.SUPPORT_RATE_LIMIT_PER_MIN, 10, {
     min: 1,
     max: 1000,

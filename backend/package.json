@@ -35,6 +35,7 @@
     "test:order-journey": "node scripts/test-order-journey.js",
     "test:evaluator-contract": "node scripts/test-evaluator-contract.js",
     "test:deployment": "node scripts/test-deployment.js",
+    "test:rate-limit": "node scripts/test-rate-limit.js",
     "test:isolation-guard": "node scripts/test-isolation-guard.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate"

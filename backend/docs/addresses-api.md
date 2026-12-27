@@ -75,7 +75,7 @@ The customers from `POST /api/eval/actors` already have an address. They can use
 | 401 | `UNAUTHORIZED`, `INVALID_TOKEN`, `TOKEN_EXPIRED`, `SESSION_REVOKED` | No valid session |
 | 403 | `FORBIDDEN` | The active role isn't `CUSTOMER` |
 | 409 | `ADDRESS_LIMIT_REACHED` | The customer already has 20 addresses |
-| 429 | `RATE_LIMITED` | More than 120 requests per minute from the IP address |
+| 429 | `RATE_LIMITED` | More than `API_RATE_LIMIT_PER_MIN` requests (120 by default) in a minute from the IP address |
 
 ## Limitations
 

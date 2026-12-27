@@ -2,7 +2,7 @@
 
 All paths start with `/api`. Successful responses are `{ "status": "ok", "data": ... }`, except where the internship brief asks for its own fields at the top level. Those are listed next, and `data` is still there with the details. Errors are `{ "status": "error", "code": "...", "message": "..." }`. Except for the webhook and the evaluation endpoint, every request needs `Authorization: Bearer <accessToken>`, and the token's active role decides what is allowed.
 
-Any endpoint can also answer 400 `VALIDATION_ERROR`, 401 for a missing or invalid session, and 429 `RATE_LIMITED` (120 requests per minute per IP address). `POST /api/auth/register`, `/login` and `/refresh` also share a stricter limit of 20 requests per 15 minutes per IP address. The tokens from `POST /api/eval/actors` don't count towards it, but refreshing them does.
+Any endpoint can also answer 400 `VALIDATION_ERROR`, 401 for a missing or invalid session, and 429 `RATE_LIMITED` (`API_RATE_LIMIT_PER_MIN` requests per minute per IP address, 120 by default). `POST /api/auth/register`, `/login` and `/refresh` also share a stricter limit of 20 requests per 15 minutes per IP address. The tokens from `POST /api/eval/actors` don't count towards it, but refreshing them does. A 429 has a `Retry-After` header with the seconds to wait.
 
 ## The brief's contract
 

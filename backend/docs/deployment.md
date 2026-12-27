@@ -37,6 +37,7 @@ Set these at the host, not in a file in the repository.
 | `EVAL_MODE_ENABLED` | `true` during the evaluation only |
 | `EVAL_SECRET` | Leave it out |
 | `RIDER_LOCATION_TTL_SEC` | `60`, as in the brief |
+| `API_RATE_LIMIT_PER_MIN` | `600`. See [Rate limits](#rate-limits) |
 | `TRUST_PROXY` | The number of proxies in front of the server, usually `1` |
 | `CLIENT_URL` | The frontend's address, if there is one |
 
@@ -102,6 +103,43 @@ npm run admin:create -- --email you@example.com --phone +919800000000 --name "Yo
 It shows the database and asks for its name, then twice for a password of at least 14 characters, without showing it. It refuses if there already is an admin, or if the email address or phone number belongs to an account. There is no default password and no HTTP route for this.
 
 Without a terminal, add `--confirm-database DATABASE` and give the password as the only line of standard input.
+
+## Rate limits
+
+| Requests | Limit per IP address |
+| --- | --- |
+| All of `/api` | `API_RATE_LIMIT_PER_MIN` per minute |
+| `POST /api/auth/register`, `/login` and `/refresh` together | 20 per 15 minutes, not a setting |
+
+Above a limit the answer is 429 `RATE_LIMITED` with a `Retry-After` header. The counts are in Redis, so all processes share them and a restart doesn't reset them.
+
+**Load from one address:** 100 riders who each send a position every 5 seconds are 1,200 requests per minute. With `API_RATE_LIMIT_PER_MIN=600`, half of them are refused if they all come from one IP address. Raise the setting and restart if a simulator needs more, for example to `6000`. The sign-in limit stays as it is and can still be shown.
+
+**Showing it live.** The 21st sign-in request within 15 minutes is refused. The requests have no body, so the first 20 answer 400. Afterwards you can't sign in from the same address for up to 15 minutes, but tokens you already have still work.
+
+```bash
+URL=https://YOUR-SERVER
+for i in $(seq 1 21); do curl -s -o /dev/null -w "%{http_code}\n" -X POST "$URL/api/auth/login"; done
+curl -i -X POST "$URL/api/auth/login"
+```
+
+```powershell
+$Url = 'https://YOUR-SERVER'
+1..21 | ForEach-Object { curl.exe -s -o NUL -w '%{http_code}\n' -X POST "$Url/api/auth/login" }
+curl.exe -i -X POST "$Url/api/auth/login"
+```
+
+The general limit, with 620 requests in one go when it is 600. Your address is then refused for the rest of the minute:
+
+```bash
+curl -s -o /dev/null -w "%{http_code}\n" --parallel "$URL/api/health?n=[1-620]" | sort | uniq -c
+```
+
+```powershell
+curl.exe -s -o NUL -w '%{http_code}\n' --parallel "$Url/api/health?n=[1-620]" | Group-Object | Select-Object Count, Name
+```
+
+`npm run test:rate-limit` checks both limits with two server processes that share one Redis.
 
 ## Checking the live server
 

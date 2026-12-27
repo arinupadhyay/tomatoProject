@@ -83,11 +83,11 @@ function buildRateLimitResponse(message) {
 }
 
 /**
- * General API rate limiter (120 requests per minute per IP).
+ * General API rate limiter: API_RATE_LIMIT_PER_MIN requests per minute per IP.
  */
 export const apiRateLimiter = rateLimit({
   windowMs: 60 * 1000,
-  limit: 120,
+  limit: () => env.apiRateLimitPerMin,
   standardHeaders: 'draft-7',
   legacyHeaders: false,
   store: createDistributedStore('rl:api:', 60 * 1000),
@@ -96,7 +96,8 @@ export const apiRateLimiter = rateLimit({
 
 /**
  * Strict auth rate limiter for login, registration, and refresh endpoints
- * (20 requests per 15 minutes per IP) to mitigate brute-force attacks.
+ * (20 requests per 15 minutes per IP) to mitigate brute-force attacks. Not a setting on purpose:
+ * raising the general limit for a load test must not weaken it.
  */
 export const authRateLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
