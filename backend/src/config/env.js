@@ -361,8 +361,8 @@ export function getEvalConfigProblem(config = env) {
   if (config.nodeEnv === 'production') {
     return 'EVAL_MODE_ENABLED=true is forbidden in production (NODE_ENV=production).';
   }
-  if (!config.evalSecret || config.evalSecret.length < EVAL_SECRET_MIN_LENGTH) {
-    return `EVAL_SECRET must have at least ${EVAL_SECRET_MIN_LENGTH} characters when EVAL_MODE_ENABLED=true.`;
+  if (config.evalSecret && config.evalSecret.length < EVAL_SECRET_MIN_LENGTH) {
+    return `EVAL_SECRET must be empty or have at least ${EVAL_SECRET_MIN_LENGTH} characters when EVAL_MODE_ENABLED=true.`;
   }
   return null;
 }
@@ -376,7 +376,7 @@ export function validateEvalConfig(config = env) {
   if (problem) {
     throw new Error(problem);
   }
-  console.warn('[Eval] Evaluation mode is ON: POST /api/eval/actors issues test accounts.');
+  console.warn('[Eval] Evaluation mode is ON: POST /api/eval/actors issues test accounts to anyone who can reach it.');
 }
 
 /**

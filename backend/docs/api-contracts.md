@@ -1,8 +1,32 @@
 # Order status, rider offers, order access, payment webhook and evaluation actors
 
-All paths start with `/api`. Successful responses are `{ "status": "ok", "data": ... }`. Errors are `{ "status": "error", "code": "...", "message": "..." }`. Except for the webhook and the evaluation endpoint, every request needs `Authorization: Bearer <accessToken>`, and the token's active role decides what is allowed.
+All paths start with `/api`. Successful responses are `{ "status": "ok", "data": ... }`, except where the internship brief asks for its own fields at the top level. Those are listed next, and `data` is still there with the details. Errors are `{ "status": "error", "code": "...", "message": "..." }`. Except for the webhook and the evaluation endpoint, every request needs `Authorization: Bearer <accessToken>`, and the token's active role decides what is allowed.
 
 Any endpoint can also answer 400 `VALIDATION_ERROR`, 401 for a missing or invalid session, and 429 `RATE_LIMITED` (120 requests per minute per IP address). `POST /api/auth/register`, `/login` and `/refresh` also share a stricter limit of 20 requests per 15 minutes per IP address. The tokens from `POST /api/eval/actors` don't count towards it, but refreshing them does.
+
+## The brief's contract
+
+| Request | Top-level fields |
+| --- | --- |
+| `POST /api/eval/actors` | `riders` (`id`, `token`, `capacity`), `restaurants` (`id`, `token`), `customers` (`id`, `token`) |
+| `GET /api/riders/:id/offers` | `offers` (`offer_id`, `order_id`) |
+| `POST /api/orders`, `GET /api/orders/:id`, `POST /api/orders/:id/status`, `POST /api/orders/:id/cancel` | `id`, `status`, `total` |
+
+For orders, the top-level `status` uses the brief's names instead of `"ok"`. `data.order.status` keeps the detailed one:
+
+| Top level | `data.order.status` |
+| --- | --- |
+| `PLACED` | `PENDING_PAYMENT`, `CONFIRMED` (paid, or cash on delivery) |
+| `ACCEPTED` | `PREPARING` |
+| `READY` | `READY_FOR_PICKUP`, `SEARCHING_RIDER`, `RIDER_ASSIGNED` |
+| `PICKED_UP` | `PICKED_UP`, `OUT_FOR_DELIVERY` |
+| `DELIVERED`, `CANCELLED`, `FAILED` | The same |
+
+`total` is a number in rupees, such as `291.45`. The brief doesn't say which type or unit it expects.
+
+`GET /api/orders/:id/track` answers with server-sent events if the request has `Accept: text/event-stream`, as `EventSource` clients send, and with JSON otherwise. `GET /api/orders/:id/track/stream` always streams.
+
+`npm run test:evaluator-contract` sends the brief's requests literally to a server started with `NODE_ENV=staging`.
 
 ## POST /api/orders/:id/status
 
@@ -17,6 +41,8 @@ Moves an order one step forward. It runs the same operations as `/api/restaurant
 | `RIDER` | The rider the order is assigned to | `PICKED_UP` | `RIDER_ASSIGNED` |
 | | | `DELIVERED` | `PICKED_UP` |
 
+`ACCEPTED` and `READY`, the brief's names, are accepted for `PREPARING` and `READY_FOR_PICKUP`.
+
 Customers can't use it. They cancel with `POST /api/orders/:id/cancel`. The other statuses can't be requested: `CONFIRMED` follows payment, `SEARCHING_RIDER` comes from the dispatcher and `RIDER_ASSIGNED` from accepting an offer.
 
 ```bash
@@ -26,7 +52,7 @@ curl -X POST http://localhost:5000/api/orders/$ORDER_ID/status \
 ```
 
 ```json
-{ "status": "ok", "data": { "alreadyApplied": false, "order": { "id": "7f0c...", "status": "PREPARING" } } }
+{ "id": "7f0c...", "status": "ACCEPTED", "total": 291.45, "data": { "alreadyApplied": false, "order": { "id": "7f0c...", "status": "PREPARING" } } }
 ```
 
 The order is shortened here. Riders also get `assignment`. A restaurant cancellation also has `refundRequest`, which is `null` if nothing has to be refunded.
@@ -54,6 +80,7 @@ Riders only, and only with their own rider ID. Everyone else, admins included, g
 ```json
 {
   "status": "ok",
+  "offers": [{ "offer_id": "0b5e...", "order_id": "7f0c..." }],
   "data": {
     "offers": [
       {
@@ -104,8 +131,16 @@ X-Signature: t=UNIX_TIMESTAMP,v1=HEX_HMAC
 - `t` is the current Unix time in seconds.
 - `v1` is the hex HMAC-SHA256 of `t`, a dot and the exact request body, with `PAYMENT_WEBHOOK_SECRET` as the key: `HMAC(secret, "<t>.<raw body>")`.
 
+The body is the brief's:
+
+```json
+{ "id": "evt_1", "type": "payment.succeeded", "data": { "order_id": "<order ID>", "amount": 291.45 } }
+```
+
+`data.order_id` is the `id` of our order. The customer doesn't have to call `POST /api/payments/initiate` first. The brief doesn't give the unit of `amount`, so it may be the order's total in rupees (`291.45`) or in paise (`29145`). Any other amount is refused, and a missing one is not checked.
+
 ```bash
-BODY='{"eventId":"evt_1","eventType":"payment.captured","providerOrderId":"mock_ord_1","providerPaymentId":"mock_pay_1","amountPaise":12500,"currency":"INR"}'
+BODY='{"id":"evt_1","type":"payment.succeeded","data":{"order_id":"'$ORDER_ID'","amount":'$TOTAL'}}'
 T=$(date +%s)
 V1=$(printf '%s' "$T.$BODY" | openssl dgst -sha256 -hmac "$PAYMENT_WEBHOOK_SECRET" | sed 's/^.* //')
 curl -X POST http://localhost:5000/api/payments/webhook \
@@ -116,11 +151,13 @@ curl -X POST http://localhost:5000/api/payments/webhook \
 {
   "status": "ok",
   "replayed": false,
-  "data": { "isSimulated": true, "eventId": "evt_1", "eventType": "payment.captured", "ignored": false, "order": { "status": "CONFIRMED" }, "payment": { "status": "CAPTURED" } }
+  "data": { "isSimulated": true, "eventId": "evt_1", "eventType": "payment.succeeded", "ignored": false, "order": { "status": "CONFIRMED" }, "payment": { "status": "CAPTURED" } }
 }
 ```
 
-`payment.authorized` and `payment.captured` confirm an order that is waiting for payment. `payment.failed` marks the payment as failed. Other event types get 200 with `"ignored": true` and have no effect.
+This project's own form also works, and names the payment by its gateway references: `{"eventId", "eventType", "providerOrderId", "providerPaymentId", "amountPaise", "currency"}`.
+
+`payment.succeeded`, `payment.captured` and `payment.authorized` confirm an order that is waiting for payment. `payment.failed` marks the payment as failed. Other event types get 200 with `"ignored": true` and have no effect.
 
 **Checks, in this order.** The header must have exactly this form, the signature must match (compared in constant time), and `t` may differ from the server's clock by at most `PAYMENT_WEBHOOK_TOLERANCE_SEC` in either direction. The default is 300 seconds, and 1 to 3600 is allowed. Only then is the event read or stored. Because `t` is signed, an old request can't be given a new time.
 
@@ -148,9 +185,15 @@ Gives an automated evaluator ready-made accounts around a place. It is off by de
 | Variable | Default | Meaning |
 | --- | --- | --- |
 | `EVAL_MODE_ENABLED` | `false` | Only exactly `true` turns it on |
-| `EVAL_SECRET` | *(empty)* | Required when on, at least 32 characters |
+| `EVAL_SECRET` | *(empty)* | Optional, at least 32 characters. Only for getting the evaluation admin |
 
-The server refuses to start with evaluation mode on if the secret is missing or too short, or if `NODE_ENV=production`. While the mode is off, the endpoint answers 404 `ROUTE_NOT_FOUND`, like a path that doesn't exist. Restaurants need MongoDB for their menus.
+The brief's evaluator sends no extra header, so none is needed: while the mode is on, **anyone who can reach the server can get these test accounts**. To limit what that allows:
+
+- The server refuses to start with the mode on if `NODE_ENV=production`, or if a secret is set but too short.
+- The admin is only created and returned if the request has the right `X-Eval-Secret` header. A wrong one gets 401.
+- The endpoint only touches its own accounts, and counts towards the request limit.
+
+Turn the mode off as soon as the evaluation is over. While the mode is off, the endpoint answers 404 `ROUTE_NOT_FOUND`, like a path that doesn't exist. Restaurants need MongoDB for their menus.
 
 ```bash
 curl -X POST http://localhost:5000/api/eval/actors \
@@ -170,6 +213,9 @@ Everything except `rider_capacity` is required. Unknown fields are ignored.
 ```json
 {
   "status": "ok",
+  "riders": [{ "id": "b2...", "token": "...", "capacity": 2 }],
+  "restaurants": [{ "id": "c4...", "token": "..." }],
+  "customers": [{ "id": "d6...", "token": "..." }],
   "data": {
     "admin": { "id": "a1...", "name": "Evaluation Admin", "role": "ADMIN", "token": "...", "tokenExpiresIn": 900, "refreshToken": "..." },
     "riders": [
@@ -195,7 +241,7 @@ Everything except `rider_capacity` is required. Unknown fields are ignored.
 }
 ```
 
-The lists are shortened here. `id` is the one the other endpoints take: the rider ID for `/api/riders/:id/...`, the restaurant ID, or the user ID. `token` is a normal access token for `Authorization: Bearer`.
+The lists are shortened here. `admin` is only there with the secret. Without it, leave out the header in the example. `id` is the one the other endpoints take: the rider ID for `/api/riders/:id/...`, the restaurant ID, or the user ID. `token` is a normal access token for `Authorization: Bearer`.
 
 - Restaurants are approved, open and have three dishes. They are at most 500 m from the centre, riders 1 km and customers 2 km.
 - Riders are verified, available and online at `location`, their starting position. Being online lasts `RIDER_LOCATION_TTL_SEC` (60 seconds). After that a rider needs a position update from `POST /api/riders/:id/location`, or another call to this endpoint.
@@ -208,13 +254,13 @@ The lists are shortened here. `id` is the one the other endpoints take: the ride
 | Status | Code | When |
 | --- | --- | --- |
 | 400 | `VALIDATION_ERROR` | A field is missing or out of range |
-| 401 | `INVALID_EVAL_SECRET` | The secret is missing or wrong |
+| 401 | `INVALID_EVAL_SECRET` | An `X-Eval-Secret` was sent and is wrong |
 | 409 | `EVAL_ACTOR_DISABLED` | One of the requested accounts was disabled |
 | 503 | `MONGODB_UNAVAILABLE` | Restaurants were requested without MongoDB. Nothing is created |
 
 **Security.** The endpoint only ever touches its own accounts. Their email addresses and phone numbers are ones that registration refuses, so they can't collide with a real user or be registered by someone else first. Their passwords are random and unknown, so there is no password login. The secret gives access to an admin and the restaurants appear in public listings, so use a separate database for evaluation and never point production at it.
 
-**Not confirmed.** The internship brief didn't specify these parts, so they are this project's own assumptions: the `X-Eval-Secret` header, the field names in the request and the response, and for the webhook the whole signing convention, including the dot between `t` and the body. The README lists them under Assumptions.
+**Not in the brief:** the request fields for creating an order and for a rider's position, the type of `total`, the unit of `amount` and the 300 second tolerance are this project's own choices.
 
 ## Tests
 

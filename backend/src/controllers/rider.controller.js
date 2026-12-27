@@ -31,7 +31,12 @@ export async function getRiderOffers(req, res) {
     riderId: req.validated.params.id,
     ...req.validated.query,
   });
-  res.status(200).json({ status: 'ok', data: result });
+  res.status(200).json({
+    status: 'ok',
+    // The evaluator's contract. `data` has the same offers in full, with pagination.
+    offers: result.offers.map(({ id, orderId }) => ({ offer_id: id, order_id: orderId })),
+    data: result,
+  });
 }
 
 export async function postAcceptOffer(req, res) {

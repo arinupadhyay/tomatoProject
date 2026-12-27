@@ -190,7 +190,8 @@ async function buildInBatches(numbers, build) {
  * The point is part of each actor's name: asking again for the same point returns the same actors,
  * and another point gets its own, so restaurants with orders never move. A larger count adds
  * actors. Riders with an unfinished delivery are replaced, see pickFreeRiderNumbers. The one admin
- * is shared. Must only be reachable through requireEvalAccess.
+ * is shared, and only created and returned with `includeAdmin`, for callers that know the
+ * evaluation secret. Must only be reachable through requireEvalAccess.
  */
 export async function provisionEvalActors({
   riders,
@@ -198,6 +199,7 @@ export async function provisionEvalActors({
   customers,
   near,
   riderCapacity,
+  includeAdmin = false,
   deviceInfo,
   ip,
 }) {
@@ -236,7 +238,8 @@ export async function provisionEvalActors({
     };
   }
 
-  const admin = await actor({ key: 'admin', role: 'ADMIN', fullName: 'Evaluation Admin' });
+  const admin =
+    includeAdmin && (await actor({ key: 'admin', role: 'ADMIN', fullName: 'Evaluation Admin' }));
 
   const restaurantActors = await buildInBatches(numbersUpTo(restaurants), async (number) => {
     const { user, credentials } = await actor({
@@ -334,7 +337,9 @@ export async function provisionEvalActors({
   });
 
   return {
-    admin: { id: admin.user.id, name: admin.user.fullName, ...admin.credentials },
+    ...(admin && {
+      admin: { id: admin.user.id, name: admin.user.fullName, ...admin.credentials },
+    }),
     riders: riderActors,
     restaurants: restaurantActors,
     customers: customerActors,

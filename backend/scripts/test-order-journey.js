@@ -15,24 +15,18 @@ import {
   releaseIsolatedStores,
 } from './lib/isolatedStores.js';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
-import net from 'node:net';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import mongoose from 'mongoose';
 import { connectMySQL, disconnectMySQL, getPrismaClient } from '../src/config/mysql.js';
 import { connectRedis, disconnectRedis, getRedisClient } from '../src/config/redis.js';
+import { startServer, waitFor } from './lib/serverProcess.js';
 import { computeDistanceMeters } from '../src/utils/orderPricing.js';
 
 const OFFER_TIMEOUT_SEC = 5; // the shortest the app allows, so that an expiry can be watched
 const NEAR = { lat: 26.7606, lng: 83.3732 };
 const EVAL_SECRET = crypto.randomBytes(32).toString('hex');
 const WEBHOOK_SECRET = crypto.randomBytes(32).toString('hex');
-
-// Windows has no SIGTERM to catch: child.kill() ends the process at once. So the server gets this
-// small preload, which turns a message from the test into the same event on every system.
-const SHUTDOWN_ON_MESSAGE = "process.once('message', () => process.emit('SIGTERM', 'SIGTERM'));";
 
 let baseUrl;
 let passed = 0;
@@ -64,16 +58,6 @@ async function ok(method, path, options, status = 200) {
   const res = await api(method, path, options);
   assert.equal(res.status, status, `${method} ${path}: ${res.code} ${res.message}`);
   return res.data;
-}
-
-async function waitFor(check, message, timeoutMs = 15_000) {
-  const giveUpAt = Date.now() + timeoutMs;
-  for (;;) {
-    const value = await check();
-    if (value) return value;
-    if (Date.now() > giveUpAt) assert.fail(`Timed out waiting: ${message}`);
-    await sleep(100);
-  }
 }
 
 function webhookHeaders(body, { at = Date.now(), secret = WEBHOOK_SECRET } = {}) {
@@ -108,61 +92,6 @@ async function openStream(orderId, token) {
   })();
   finished.catch(() => {}); // reported by whoever awaits it
   return { events, finished };
-}
-
-async function startServer(mongoUri) {
-  const probe = net.createServer().listen(0, '127.0.0.1');
-  await new Promise((resolve) => probe.once('listening', resolve));
-  const { port } = probe.address();
-  await new Promise((resolve) => probe.close(resolve));
-
-  const args = [
-    '--import',
-    `data:text/javascript,${encodeURIComponent(SHUTDOWN_ON_MESSAGE)}`,
-    fileURLToPath(new URL('../src/server.js', import.meta.url)),
-  ];
-  const child = spawn(process.execPath, args, {
-    env: {
-      ...process.env,
-      NODE_ENV: 'development', // workers don't start when it is test
-      PORT: String(port),
-      MONGODB_URI: mongoUri,
-      JWT_ACCESS_SECRET: crypto.randomBytes(32).toString('hex'),
-      JWT_REFRESH_SECRET: crypto.randomBytes(32).toString('hex'),
-      PAYMENT_PROVIDER: 'mock_gateway',
-      PAYMENT_WEBHOOK_SECRET: WEBHOOK_SECRET,
-      ROUTING_PROVIDER: 'mock_routing',
-      AI_SUPPORT_PROVIDER: 'none',
-      EVAL_MODE_ENABLED: 'true',
-      EVAL_SECRET,
-      DISPATCH_WORKER_ENABLED: 'true',
-      ROUTING_WORKER_ENABLED: 'true',
-      DISPATCH_OFFER_TIMEOUT_SEC: String(OFFER_TIMEOUT_SEC),
-      DISPATCH_POLL_INTERVAL_MS: '500',
-      ROUTING_JOB_POLL_INTERVAL_MS: '500',
-    },
-    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-  });
-  let log = '';
-  for (const output of [child.stdout, child.stderr]) output.on('data', (chunk) => (log += chunk));
-  const exited = new Promise((resolve) => child.once('exit', resolve));
-  baseUrl = `http://127.0.0.1:${port}`;
-
-  return {
-    log: () => log,
-    ready: () =>
-      waitFor(async () => {
-        assert.equal(child.exitCode, null, 'the server stopped');
-        return (await fetch(`${baseUrl}/api/health`).catch(() => null))?.ok;
-      }, 'the server to start'),
-    async stop() {
-      child.send('shutdown', () => {}); // fails only if the server has already stopped
-      const force = setTimeout(() => child.kill('SIGKILL'), 12_000);
-      const code = await exited;
-      clearTimeout(force);
-      return code;
-    },
-  };
 }
 
 async function runJourney(prisma) {
@@ -218,8 +147,9 @@ async function runJourney(prisma) {
     return placed.data.order;
   }
 
-  await step('evaluation actors are seeded once, and only with the secret', async () => {
-    assert.deepEqual(outcome(await requestActors()), [401, 'INVALID_EVAL_SECRET']);
+  await step('evaluation actors are seeded once, and the admin only with the secret', async () => {
+    assert.deepEqual(outcome(await requestActors('wrong')), [401, 'INVALID_EVAL_SECRET']);
+    assert.equal((await requestActors()).data.admin, undefined);
     const [first, second] = [await requestActors(EVAL_SECRET), await requestActors(EVAL_SECRET)];
     assert.deepEqual([first.status, second.status], [200, 200], first.message);
     const ids = ({ data }) =>
@@ -488,7 +418,19 @@ try {
   const mongoUri = new URL(process.env.TEST_MONGODB_URI.trim());
   mongoUri.pathname = `/${mongoose.connection.name}`;
 
-  const server = await startServer(mongoUri.href);
+  const server = await startServer({
+    NODE_ENV: 'development', // workers don't start when it is test
+    MONGODB_URI: mongoUri.href,
+    PAYMENT_WEBHOOK_SECRET: WEBHOOK_SECRET,
+    EVAL_MODE_ENABLED: 'true',
+    EVAL_SECRET,
+    DISPATCH_WORKER_ENABLED: 'true',
+    ROUTING_WORKER_ENABLED: 'true',
+    DISPATCH_OFFER_TIMEOUT_SEC: String(OFFER_TIMEOUT_SEC),
+    DISPATCH_POLL_INTERVAL_MS: '500',
+    ROUTING_JOB_POLL_INTERVAL_MS: '500',
+  });
+  ({ baseUrl } = server);
   let completed = false;
   try {
     await server.ready();

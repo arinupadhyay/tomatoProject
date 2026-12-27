@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { MAX_DECIMAL_10_2_PAISE } from '../utils/money.js';
-import { ORDER_STATUS } from '../utils/orderStateMachine.js';
+import { ORDER_STATUS, REQUEST_STATUS_ALIASES } from '../utils/orderStateMachine.js';
 
 const OBJECT_ID_REGEX = /^[0-9a-f]{24}$/i;
 
@@ -82,7 +82,13 @@ const rejectStatusSchema = z
 
 export const updateOrderStatusSchema = {
   params: orderIdParamSchema.params,
-  body: z.discriminatedUnion('status', [progressStatusSchema, rejectStatusSchema]),
+  body: z.preprocess(
+    (body) =>
+      Object.hasOwn(REQUEST_STATUS_ALIASES, body?.status ?? '')
+        ? { ...body, status: REQUEST_STATUS_ALIASES[body.status] }
+        : body,
+    z.discriminatedUnion('status', [progressStatusSchema, rejectStatusSchema]),
+  ),
 };
 
 export const cancelOrderSchema = {

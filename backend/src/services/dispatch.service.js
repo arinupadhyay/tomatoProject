@@ -483,6 +483,7 @@ export async function getAssignmentView(assignmentId) {
       id: order.id,
       orderNumber: order.orderNumber,
       status: order.status,
+      totalAmount: order.totalAmount.toFixed(2),
       notes: order.notes,
       pickup: formatPickup(order.restaurant),
       dropoff: {

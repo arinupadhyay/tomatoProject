@@ -14,6 +14,25 @@ export const ORDER_STATUS = Object.freeze({
   FAILED: 'FAILED',
 });
 
+/** The internship brief's names for the statuses that have another name here. */
+const CONTRACT_STATUS = Object.freeze({
+  PENDING_PAYMENT: 'PLACED',
+  CONFIRMED: 'PLACED',
+  PREPARING: 'ACCEPTED',
+  READY_FOR_PICKUP: 'READY',
+  SEARCHING_RIDER: 'READY',
+  RIDER_ASSIGNED: 'READY',
+  OUT_FOR_DELIVERY: 'PICKED_UP',
+});
+
+export const toContractStatus = (status) => CONTRACT_STATUS[status] ?? status;
+
+/** The brief's names a request may use for the status it wants to set. */
+export const REQUEST_STATUS_ALIASES = Object.freeze({
+  ACCEPTED: ORDER_STATUS.PREPARING,
+  READY: ORDER_STATUS.READY_FOR_PICKUP,
+});
+
 export const TERMINAL_ORDER_STATUSES = Object.freeze(
   new Set([ORDER_STATUS.DELIVERED, ORDER_STATUS.CANCELLED, ORDER_STATUS.FAILED]),
 );

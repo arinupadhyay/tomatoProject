@@ -125,7 +125,7 @@ cp frontend/.env.example frontend/.env
 | `PAYMENT_WEBHOOK_SECRET` | HMAC key for payment webhooks and payment verification | *(empty — both refused)* |
 | `PAYMENT_WEBHOOK_TOLERANCE_SEC` | Largest allowed age, or lead, of a webhook's signed timestamp (1 to 3600) | `300` |
 | `EVAL_MODE_ENABLED` | Turns on `POST /api/eval/actors`. Refused in production | `false` |
-| `EVAL_SECRET` | Secret for that endpoint, at least 32 characters | *(empty)* |
+| `EVAL_SECRET` | Optional, at least 32 characters. Sent as `X-Eval-Secret`, it adds an admin to that endpoint's answer | *(empty)* |
 | `SUPPORT_RATE_LIMIT_PER_MIN` | Support questions per customer per minute | `10` |
 | `AI_SUPPORT_PROVIDER` | AI wording for support answers (`none`, `anthropic`) | `none` |
 | `AI_SUPPORT_MODEL` | Claude model ID, required to use AI | *(empty — AI off)* |
@@ -198,10 +198,10 @@ The endpoint reports server status and the current state of the MySQL, MongoDB a
 | `GET /api/riders/:id/offers` | The rider themselves | Lists open or past delivery offers |
 | `POST /api/riders/:id/offers/:offerId/accept`, `/reject` | The rider themselves | Answers an offer |
 | `POST /api/riders/:id/location` | The rider themselves | Sends a GPS position |
-| `GET /api/orders/:id/track`, `/track/stream` | Customer, restaurant, assigned rider, admin | Position, status and ETA, once or as server-sent events |
+| `GET /api/orders/:id/track` | Customer, restaurant, assigned rider, admin | Position, status and ETA: once as JSON, or live as server-sent events with `Accept: text/event-stream` or at `/track/stream` |
 | `GET /api/orders/:id` | Customer, restaurant, assigned rider, admin | Reads an order |
 | `POST /api/payments/webhook` | Payment provider, signed and timestamped with `X-Signature` | Applies a payment event exactly once |
-| `POST /api/eval/actors` | Evaluator with `X-Eval-Secret`, off by default | Returns ready-made riders, restaurants, customers and an admin near a place |
+| `POST /api/eval/actors` | Anyone while `EVAL_MODE_ENABLED=true`, off by default | Returns ready-made riders, restaurants and customers near a place |
 
 ```bash
 curl -X POST http://localhost:5000/api/orders/$ORDER_ID/status \
@@ -293,12 +293,12 @@ npm run test:order-journey
 
 It takes about 20 seconds, prints one line per step and removes what it created. It refuses to run on stores that contain data or that the app is configured to use.
 
-To walk through it by hand, start the server with `EVAL_MODE_ENABLED=true`, an `EVAL_SECRET` of at least 32 characters and a `PAYMENT_WEBHOOK_SECRET`. Then follow these steps, with the tokens and IDs of the first one:
+To walk through it by hand, start the server with `EVAL_MODE_ENABLED=true` and a `PAYMENT_WEBHOOK_SECRET`. Then follow these steps, with the tokens and IDs of the first one:
 
-1. `POST /api/eval/actors` returns riders, a restaurant with a menu, customers and an admin, each with a `token`.
+1. `POST /api/eval/actors` returns riders, restaurants and customers, each with a `token`. Menus and address IDs are in `data`.
 2. The customer places the order with `POST /api/orders`, an `Idempotency-Key` header and this body: `{"restaurantId": "...", "deliveryAddressId": "...", "items": [{"menuItemId": "...", "quantity": 1}], "paymentMethod": "UPI"}`.
-3. The customer calls `POST /api/payments/initiate` with `{"orderId": "..."}`. Send a signed `payment.captured` event with the returned `providerOrderId` and `amountPaise` to `POST /api/payments/webhook`. The order is now `CONFIRMED`.
-4. The restaurant sends `PREPARING`, then `READY_FOR_PICKUP`, to `POST /api/orders/:id/status`.
+3. Send a signed `{"id": "evt_1", "type": "payment.succeeded", "data": {"order_id": "...", "amount": 291.45}}` with the order's `id` and `total` to `POST /api/payments/webhook`. Only now can the order be accepted.
+4. The restaurant sends `ACCEPTED`, then `READY`, to `POST /api/orders/:id/status`.
 5. The nearest rider sees the offer in `GET /api/riders/:id/offers` and accepts it within 30 seconds. Riders who sent no position for 60 seconds get no offers: call the first endpoint again before anyone has accepted, or `POST /api/riders/:id/location`.
 6. The customer opens `GET /api/orders/:id/track/stream` while the rider sends positions.
 7. The rider sends `PICKED_UP`, then `DELIVERED`, to `POST /api/orders/:id/status`.
@@ -316,7 +316,7 @@ Each suite is `npm --prefix backend run test:<name>`; [backend/package.json](bac
 - a test store is also the one the app is configured to use, or `NODE_ENV` is `production`, or
 - the MySQL or Redis database it is about to change already contains data.
 
-`order-journey`, `api-contracts`, `addresses` and `mongodb` also need `TEST_MONGODB_URI`, and use a new, randomly named database there. `isolation-guard` starts all other suites with unsafe settings and checks that each one refuses.
+`order-journey`, `evaluator-contract`, `api-contracts`, `addresses` and `mongodb` also need `TEST_MONGODB_URI`, and use a new, randomly named database there. `isolation-guard` starts all other suites with unsafe settings and checks that each one refuses.
 
 Use a new MySQL database and an empty Redis database for each suite. To check the stores in `backend/.env` instead, start the server and open `/api/health`.
 
@@ -324,11 +324,12 @@ Suites for sign-in, orders and payments also need `JWT_ACCESS_SECRET`, `JWT_REFR
 
 ## Assumptions
 
-These details were not confirmed by the internship brief. They are this project's own choices and may have to be adapted to the real evaluator:
+The evaluation endpoint, offers, order fields, webhook body and webhook signature follow the internship brief. It leaves these details open, so they are this project's own choices:
 
-- **Evaluation endpoint:** the `X-Eval-Secret` header, and the names of the fields in the request and the response of `POST /api/eval/actors`.
-- **Webhook signature:** the `X-Signature: t=...,v1=...` format, the dot between the timestamp and the body, hex HMAC-SHA256 as the algorithm, and Unix seconds as the timestamp.
-- **Webhook event:** the field names `eventId`, `eventType`, `providerOrderId`, `providerPaymentId`, `amountPaise` and `currency`.
+- **Order total:** `total` is a number in rupees.
+- **Webhook amount:** `data.amount` may be the order's total in rupees or in paise. Anything else is refused.
+- **Webhook age:** a signed timestamp may be 300 seconds old at most (`PAYMENT_WEBHOOK_TOLERANCE_SEC`).
+- **Requests the brief doesn't show:** the fields for creating an order and for a rider's position.
 
 ## Known Limitations
 

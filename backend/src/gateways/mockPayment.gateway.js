@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { env } from '../config/env.js';
 import { AppError } from '../utils/AppError.js';
+import { decimalToPaise } from '../utils/money.js';
 import { secretsMatch } from '../utils/secureCompare.js';
 import { registerPaymentGateway } from './paymentGateway.interface.js';
 
@@ -35,6 +36,54 @@ function verifyTimestampedSignature({ header, rawBody, secret }) {
       'WEBHOOK_TIMESTAMP_OUT_OF_TOLERANCE',
     );
   }
+}
+
+const textOrNull = (value) => (value === undefined || value === null ? null : String(value));
+
+/**
+ * The evaluator's `amount` comes without a unit. Both readings are kept, as rupees and as paise,
+ * and the payment has to match one of them.
+ */
+function readAmountWithoutUnit(amount) {
+  if (amount === undefined || amount === null) return null;
+  const isDecimal = /^\d{1,8}(\.\d{1,2})?$/.test(String(amount));
+  return [Number(amount), ...(isDecimal ? [decimalToPaise(amount)] : [])];
+}
+
+/**
+ * Reads a verified event in one of two forms:
+ * - the evaluator's: { id, type, data: { order_id, amount } }, where order_id is our order's ID
+ * - this project's own: { eventId, eventType, providerOrderId, providerPaymentId, amountPaise, ... }
+ */
+function readPaymentEvent(parsed) {
+  const event =
+    parsed?.type !== undefined
+      ? {
+          eventId: parsed.id,
+          eventType: parsed.type,
+          orderId: textOrNull(parsed.data?.order_id),
+          amountPaise: readAmountWithoutUnit(parsed.data?.amount),
+          currency: parsed.data?.currency,
+        }
+      : { ...parsed, orderId: null };
+  if (!event.eventId || !event.eventType) {
+    throw new AppError(
+      'Webhook payload must include an event ID and type: id and type, or eventId and eventType.',
+      400,
+      'INVALID_WEBHOOK_PAYLOAD',
+    );
+  }
+  return {
+    eventId: String(event.eventId),
+    eventType: String(event.eventType),
+    orderId: event.orderId,
+    providerOrderId: event.providerOrderId || null,
+    providerPaymentId: event.providerPaymentId || null,
+    amountPaise: event.amountPaise ?? null,
+    currency: event.currency || null,
+    failureCode: event.failureCode || null,
+    failureMessage: event.failureMessage || null,
+  };
 }
 
 /**
@@ -221,21 +270,10 @@ export class MockPaymentGateway {
     }
 
     const parsed = JSON.parse(rawBody.toString('utf8'));
-    if (!parsed?.eventId || !parsed?.eventType) {
-      throw new AppError('Webhook payload must include eventId and eventType.', 400, 'INVALID_WEBHOOK_PAYLOAD');
-    }
-
     return {
       provider: this.provider,
       isSimulated: true,
-      eventId: String(parsed.eventId),
-      eventType: String(parsed.eventType),
-      providerOrderId: parsed.providerOrderId || null,
-      providerPaymentId: parsed.providerPaymentId || null,
-      amountPaise: parsed.amountPaise ?? null,
-      currency: parsed.currency || null,
-      failureCode: parsed.failureCode || null,
-      failureMessage: parsed.failureMessage || null,
+      ...readPaymentEvent(parsed),
       raw: parsed,
     };
   }

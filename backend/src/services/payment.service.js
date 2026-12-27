@@ -26,6 +26,7 @@ function requirePrisma() {
 const EVENT_TYPE_TO_PAYMENT_STATUS = Object.freeze({
   'payment.authorized': PAYMENT_STATUS.AUTHORIZED,
   'payment.captured': PAYMENT_STATUS.CAPTURED,
+  'payment.succeeded': PAYMENT_STATUS.CAPTURED,
   'payment.failed': PAYMENT_STATUS.FAILED,
 });
 
@@ -204,9 +205,10 @@ async function applyVerifiedPaymentStatus({
           targetPaymentStatus === PAYMENT_STATUS.AUTHORIZED
         ) {
           if (expectedAmountPaise !== null && expectedAmountPaise !== undefined) {
-            const expectedNum = Number(expectedAmountPaise);
+            // Several values mean the sender's unit is not known, see mockPayment.gateway.js.
+            const expected = [expectedAmountPaise].flat().map(Number);
             const persistedPaise = decimalToPaise(lockedPayment.amount, 'payment.amount');
-            if (!Number.isSafeInteger(expectedNum) || expectedNum !== persistedPaise) {
+            if (!expected.includes(persistedPaise)) {
               throw new AppError(
                 'Payment amount does not match expected order payment amount.',
                 400,
@@ -553,9 +555,9 @@ export async function handlePaymentWebhook({
       return { replayed: false, statusCode: 200, data: ignoredBody };
     }
 
-    if (!event.providerPaymentId && !event.providerOrderId) {
+    if (!event.providerPaymentId && !event.providerOrderId && !event.orderId) {
       throw new AppError(
-        'Webhook payload must include providerPaymentId or providerOrderId.',
+        'Webhook payload must include data.order_id, providerPaymentId or providerOrderId.',
         400,
         'INVALID_WEBHOOK_PAYLOAD',
       );
@@ -564,7 +566,9 @@ export async function handlePaymentWebhook({
     const payment = await prisma.payment.findFirst({
       where: {
         provider,
+        // An event that names our order needs no earlier POST /api/payments/initiate.
         OR: [
+          ...(event.orderId ? [{ orderId: event.orderId }] : []),
           ...(event.providerPaymentId ? [{ providerPaymentId: event.providerPaymentId }] : []),
           ...(event.providerOrderId ? [{ providerOrderId: event.providerOrderId }] : []),
         ],

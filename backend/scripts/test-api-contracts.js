@@ -903,21 +903,31 @@ await runWithHarness(
         assert.deepEqual(await evalUsers(), []);
       });
 
-      await evalTest('a missing or wrong secret is refused', async () => {
+      await evalTest('a wrong secret is refused, and without one there is no admin', async () => {
         for (const secret of ['', 'wrong', EVAL_SECRET.slice(0, -1), `${EVAL_SECRET}0`]) {
           assert.deepEqual(outcome(await requestActors(EVAL_REQUEST, secret)), [401, 'INVALID_EVAL_SECRET']);
         }
-        // Not even an admin session replaces the secret.
-        const asAdmin = await api('POST', '/api/eval/actors', { token: admin.token, body: EVAL_REQUEST });
-        assert.deepEqual(outcome(asAdmin), [401, 'INVALID_EVAL_SECRET']);
         assert.deepEqual(await evalUsers(), []);
+
+        // The evaluator sends no secret. Not even an admin session gets the evaluation admin then.
+        for (const configuredSecret of [EVAL_SECRET, '']) {
+          env.evalSecret = configuredSecret;
+          const res = await api('POST', '/api/eval/actors', { token: admin.token, body: EVAL_REQUEST });
+          assert.deepEqual([res.status, res.data.riders.length], [200, 3]);
+          assert.equal('admin' in res.data, false);
+          const evalAdmins = { role: 'ADMIN', user: { email: { endsWith: '@invalid' } } };
+          assert.equal(await prisma.userRole.count({ where: evalAdmins }), 0);
+        }
+        // Without a configured secret, no value is the right one.
+        assert.deepEqual(outcome(await requestActors()), [401, 'INVALID_EVAL_SECRET']);
       });
 
       await evalTest('production and unsafe secrets keep it off and stop the server from starting', async () => {
         const safe = { nodeEnv: 'test', evalModeEnabled: true, evalSecret: EVAL_SECRET };
         validateEvalConfig(safe);
         validateEvalConfig({ nodeEnv: 'production', evalModeEnabled: false, evalSecret: '' });
-        const unsafe = [{ ...safe, nodeEnv: 'production' }, { ...safe, evalSecret: '' }, { ...safe, evalSecret: 'short' }];
+        validateEvalConfig({ ...safe, nodeEnv: 'staging', evalSecret: '' });
+        const unsafe = [{ ...safe, nodeEnv: 'production' }, { ...safe, evalSecret: 'short' }];
         const originalNodeEnv = env.nodeEnv;
         for (const config of unsafe) {
           assert.throws(() => validateEvalConfig(config), /EVAL_/);
