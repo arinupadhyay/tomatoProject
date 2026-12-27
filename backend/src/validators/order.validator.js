@@ -57,9 +57,32 @@ export const orderIdParamSchema = {
   }),
 };
 
-export const updateDeliveryStatusSchema = {
+// Every other status is set by payments, the dispatcher or offer acceptance, never by a request.
+const progressStatusSchema = z
+  .object({
+    status: z.enum([
+      ORDER_STATUS.PREPARING,
+      ORDER_STATUS.READY_FOR_PICKUP,
+      ORDER_STATUS.PICKED_UP,
+      ORDER_STATUS.DELIVERED,
+    ]),
+  })
+  .strict();
+
+const rejectStatusSchema = z
+  .object({
+    status: z.literal(ORDER_STATUS.CANCELLED),
+    reason: z
+      .string()
+      .trim()
+      .min(1, 'A reason is required to cancel an order.')
+      .max(255, 'The reason must not exceed 255 characters.'),
+  })
+  .strict();
+
+export const updateOrderStatusSchema = {
   params: orderIdParamSchema.params,
-  body: z.object({ status: z.enum([ORDER_STATUS.PICKED_UP, ORDER_STATUS.DELIVERED]) }).strict(),
+  body: z.discriminatedUnion('status', [progressStatusSchema, rejectStatusSchema]),
 };
 
 export const cancelOrderSchema = {

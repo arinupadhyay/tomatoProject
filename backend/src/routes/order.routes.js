@@ -4,8 +4,8 @@ import {
   getOrders,
   postCancelOrder,
   postCreateOrder,
-  postDeliveryStatus,
   postOrderQuote,
+  postOrderStatus,
 } from '../controllers/order.controller.js';
 import { getOrderTracking, streamOrderTracking } from '../controllers/tracking.controller.js';
 import { authenticate } from '../middleware/authenticate.js';
@@ -17,7 +17,7 @@ import {
   listOrdersSchema,
   orderIdParamSchema,
   quoteOrderSchema,
-  updateDeliveryStatusSchema,
+  updateOrderStatusSchema,
 } from '../validators/order.validator.js';
 
 const router = Router();
@@ -57,13 +57,14 @@ router.get(
 router.get('/:id/track', authenticate, validate(orderIdParamSchema), getOrderTracking);
 router.get('/:id/track/stream', authenticate, validate(orderIdParamSchema), streamOrderTracking);
 
-// Riders only. Restaurants use /api/restaurants/:id/orders, and customers use /cancel.
+// One endpoint for restaurants, riders and admins: orderStatus.service.js decides which status each
+// may set. Customers only have /cancel. The /api/restaurants/:id/orders endpoints still work.
 router.post(
   '/:id/status',
   authenticate,
-  requireRoles('RIDER'),
-  validate(updateDeliveryStatusSchema),
-  postDeliveryStatus,
+  requireRoles('RESTAURANT_OWNER', 'RIDER', 'ADMIN'),
+  validate(updateOrderStatusSchema),
+  postOrderStatus,
 );
 
 router.post(

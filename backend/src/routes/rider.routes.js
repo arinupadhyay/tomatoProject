@@ -12,8 +12,8 @@ import { validate } from '../middleware/validate.js';
 import { getRiderOwnerId } from '../services/rider.service.js';
 import {
   acceptOfferSchema,
+  listRiderOffersSchema,
   rejectOfferSchema,
-  riderIdParamSchema,
   updateRiderAvailabilitySchema,
   updateRiderLocationSchema,
 } from '../validators/rider.validator.js';
@@ -46,7 +46,7 @@ router.get(
   '/:id/offers',
   authenticate,
   requireRoles('RIDER'),
-  validate(riderIdParamSchema),
+  validate(listRiderOffersSchema),
   requireOwnRiderProfile,
   getRiderOffers,
 );

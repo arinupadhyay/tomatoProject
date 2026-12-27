@@ -5,6 +5,7 @@
  *   ISOLATED_TEST_STORES=yes     your statement that both stores below are throwaway
  *   TEST_DATABASE_URL            a migrated, empty MySQL database
  *   TEST_REDIS_URL               an empty Redis database, with its number (redis://host:6379/15)
+ *   TEST_MONGODB_URI             a MongoDB server, only for tests that call connectScratchMongo
  *
  * The run stops before changing anything if a variable is missing, if a test store is the one the
  * app is configured to use, or if either store already contains data.
@@ -14,6 +15,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import dotenv from 'dotenv';
+import mongoose from 'mongoose';
 
 const RUN_MARKER_KEY = 'isolated-test-run';
 const runId = crypto.randomUUID();
@@ -80,6 +82,26 @@ useIsolatedStore({
 });
 process.env.NODE_ENV = 'test';
 process.env.MONGODB_URI = '';
+
+/**
+ * Connects Mongoose to a new, randomly named database and returns a function that drops it again.
+ * Nothing that already exists on the server is read or changed.
+ */
+export async function connectScratchMongo() {
+  const uri = process.env.TEST_MONGODB_URI?.trim();
+  if (!uri) {
+    throw refuse('TEST_MONGODB_URI is not set.');
+  }
+  const dbName = `tomato_test_${runId.replaceAll('-', '')}`;
+  await mongoose.connect(uri, { dbName, serverSelectionTimeoutMS: 10_000 });
+  return async () => {
+    if (mongoose.connection.name !== dbName) {
+      throw refuse('the MongoDB connection is not the scratch database.');
+    }
+    await mongoose.connection.dropDatabase();
+    await mongoose.disconnect();
+  };
+}
 
 /** Checks that both stores really are empty, then marks the Redis database as this run's own. */
 export async function claimIsolatedStores({ prisma, redis }) {

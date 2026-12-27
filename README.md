@@ -109,6 +109,11 @@ cp frontend/.env.example frontend/.env
 | `CLIENT_URL` | Allowed frontend origin for CORS | `http://localhost:5173` |
 | `MONGODB_URI` | MongoDB connection string for Mongoose | *(empty — skipped if unset)* |
 | `DATABASE_URL` | MySQL connection string for Prisma ORM | *(empty — skipped if unset)* |
+| `PAYMENT_PROVIDER` | Payment provider (only the simulated `mock_gateway` exists) | `mock_gateway` |
+| `PAYMENT_WEBHOOK_SECRET` | HMAC key for payment webhooks and payment verification | *(empty — both refused)* |
+| `PAYMENT_WEBHOOK_TOLERANCE_SEC` | Largest allowed age, or lead, of a webhook's signed timestamp (1 to 3600) | `300` |
+| `EVAL_MODE_ENABLED` | Turns on `POST /api/eval/actors`. Refused in production | `false` |
+| `EVAL_SECRET` | Secret for that endpoint, at least 32 characters | *(empty)* |
 | `SUPPORT_RATE_LIMIT_PER_MIN` | Support questions per customer per minute | `10` |
 | `AI_SUPPORT_PROVIDER` | AI wording for support answers (`none`, `anthropic`) | `none` |
 | `AI_SUPPORT_MODEL` | Claude model ID, required to use AI | *(empty — AI off)* |
@@ -163,6 +168,25 @@ curl http://localhost:5000/api/health
 ```
 
 The endpoint reports server status and the current state of both database connections without exposing credentials or connection strings.
+
+## Order, Rider, Payment and Evaluation APIs
+
+| Endpoint | Who | What it does |
+| --- | --- | --- |
+| `POST /api/orders/:id/status` | Restaurant, assigned rider, admin | Moves an order to its next status |
+| `GET /api/riders/:id/offers` | The rider themselves | Lists open or past delivery offers |
+| `GET /api/orders/:id` | Customer, restaurant, assigned rider, admin | Reads an order |
+| `POST /api/payments/webhook` | Payment provider, signed and timestamped with `X-Signature` | Applies a payment event exactly once |
+| `POST /api/eval/actors` | Evaluator with `X-Eval-Secret`, off by default | Returns ready-made riders, restaurants, customers and an admin near a place |
+
+```bash
+curl -X POST http://localhost:5000/api/orders/$ORDER_ID/status \
+  -H "Authorization: Bearer $ACCESS_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"status": "PREPARING"}'
+```
+
+See [backend/docs/api-contracts.md](backend/docs/api-contracts.md) for roles, request and response examples, errors, retry behaviour, evaluation mode and known limitations.
 
 ## Customer Support
 

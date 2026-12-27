@@ -1,4 +1,3 @@
-import { updateDeliveryStatus } from '../services/delivery.service.js';
 import {
   cancelOrder,
   createOrder,
@@ -6,6 +5,7 @@ import {
   listOrders,
   quoteOrder,
 } from '../services/order.service.js';
+import { updateOrderStatus } from '../services/orderStatus.service.js';
 
 export async function postOrderQuote(req, res) {
   const quote = await quoteOrder({
@@ -45,11 +45,12 @@ export async function getOrder(req, res) {
   res.status(200).json({ status: 'ok', data: result });
 }
 
-export async function postDeliveryStatus(req, res) {
-  const result = await updateDeliveryStatus({
+export async function postOrderStatus(req, res) {
+  const result = await updateOrderStatus({
     orderId: req.validated.params.id,
-    userId: req.auth.userId,
+    auth: req.auth,
     targetStatus: req.body.status,
+    reason: req.body.reason,
   });
   res.status(200).json({ status: 'ok', data: result });
 }

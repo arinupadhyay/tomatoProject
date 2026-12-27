@@ -1,7 +1,41 @@
 import crypto from 'node:crypto';
 import { env } from '../config/env.js';
 import { AppError } from '../utils/AppError.js';
+import { secretsMatch } from '../utils/secureCompare.js';
 import { registerPaymentGateway } from './paymentGateway.interface.js';
+
+const TIMESTAMPED_SIGNATURE = /^t=(\d{1,12}),v1=([0-9a-f]{64})$/i;
+
+/**
+ * Verifies `X-Signature: t=UNIX_SECONDS,v1=HEX`, where HEX is HMAC-SHA256 over the timestamp, a
+ * dot and the exact raw body. Signing the timestamp stops anyone from renewing an old request.
+ */
+function verifyTimestampedSignature({ header, rawBody, secret }) {
+  const [, timestamp, signature] = TIMESTAMPED_SIGNATURE.exec(header) ?? [];
+  if (!timestamp) {
+    throw new AppError(
+      'X-Signature must have the form t=UNIX_TIMESTAMP,v1=HEX_HMAC.',
+      401,
+      'INVALID_WEBHOOK_SIGNATURE',
+    );
+  }
+  const expected = crypto
+    .createHmac('sha256', secret)
+    .update(`${timestamp}.`)
+    .update(rawBody)
+    .digest('hex');
+  if (!secretsMatch(signature.toLowerCase(), expected)) {
+    throw new AppError('Invalid webhook signature.', 401, 'INVALID_WEBHOOK_SIGNATURE');
+  }
+  const ageSec = Math.floor(Date.now() / 1000) - Number(timestamp);
+  if (Math.abs(ageSec) > env.paymentWebhookToleranceSec) {
+    throw new AppError(
+      'Webhook timestamp is outside the allowed tolerance.',
+      401,
+      'WEBHOOK_TIMESTAMP_OUT_OF_TOLERANCE',
+    );
+  }
+}
 
 /**
  * Simulated/sandbox payment gateway adapter for local development & testing.
@@ -60,11 +94,7 @@ export class MockPaymentGateway {
       .createHmac('sha256', secret)
       .update(`${providerOrderId}|${providerPaymentId}`)
       .digest('hex');
-    if (
-      typeof signature !== 'string' ||
-      signature.length !== expected.length ||
-      !crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expected))
-    ) {
+    if (!secretsMatch(signature, expected)) {
       throw new AppError('Invalid payment verification signature.', 401, 'INVALID_PAYMENT_SIGNATURE');
     }
 
@@ -155,13 +185,21 @@ export class MockPaymentGateway {
     throw new AppError('Refund record not found at mock gateway.', 404, 'GATEWAY_REFUND_NOT_FOUND');
   }
 
-  verifyAndParseWebhook({ rawBody, headers, secret = env.paymentWebhookSecret }) {
+  verifyAndParseWebhook({
+    rawBody,
+    headers,
+    secret = env.paymentWebhookSecret,
+    requireTimestamp = false,
+  }) {
     if (!secret) {
       throw new AppError('Webhook secret is not configured.', 503, 'WEBHOOK_SECRET_NOT_CONFIGURED');
     }
 
-    const sigHeader = headers['x-mock-signature'] || headers['x-webhook-signature'];
-    if (!sigHeader || typeof sigHeader !== 'string') {
+    const timestampedHeader = headers['x-signature'];
+    const plainHeader = requireTimestamp
+      ? undefined
+      : headers['x-mock-signature'] || headers['x-webhook-signature'];
+    if (!timestampedHeader && !plainHeader) {
       throw new AppError('Missing webhook signature header.', 401, 'INVALID_WEBHOOK_SIGNATURE');
     }
 
@@ -173,16 +211,13 @@ export class MockPaymentGateway {
       );
     }
 
-    const expectedSig = crypto
-      .createHmac('sha256', secret)
-      .update(rawBody)
-      .digest('hex');
-
-    if (
-      sigHeader.length !== expectedSig.length ||
-      !crypto.timingSafeEqual(Buffer.from(sigHeader), Buffer.from(expectedSig))
-    ) {
-      throw new AppError('Invalid webhook signature.', 401, 'INVALID_WEBHOOK_SIGNATURE');
+    if (timestampedHeader) {
+      verifyTimestampedSignature({ header: timestampedHeader, rawBody, secret });
+    } else {
+      const expected = crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
+      if (!secretsMatch(plainHeader, expected)) {
+        throw new AppError('Invalid webhook signature.', 401, 'INVALID_WEBHOOK_SIGNATURE');
+      }
     }
 
     const parsed = JSON.parse(rawBody.toString('utf8'));

@@ -27,7 +27,10 @@ export async function patchRiderAvailability(req, res) {
 }
 
 export async function getRiderOffers(req, res) {
-  const result = await listRiderOffers({ riderId: req.validated.params.id });
+  const result = await listRiderOffers({
+    riderId: req.validated.params.id,
+    ...req.validated.query,
+  });
   res.status(200).json({ status: 'ok', data: result });
 }
 

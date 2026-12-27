@@ -4,7 +4,11 @@ import { env } from '../config/env.js';
 import { getPrismaClient } from '../config/mysql.js';
 import { MenuCategory, MenuItem, RestaurantCatalog } from '../models/index.js';
 import { computeCurrentlyOpen } from './discovery.service.js';
-import { RELEASE_TX_OPTIONS, releaseDispatchInTx } from './dispatch.service.js';
+import {
+  RELEASE_TX_OPTIONS,
+  getAssignmentView,
+  releaseDispatchInTx,
+} from './dispatch.service.js';
 import { cancelOpenRoutingJobsInTx, initializeOrderEtaInTx } from './eta.service.js';
 import {
   acquireIdempotencyKey,
@@ -716,7 +720,56 @@ export async function listOrders({ auth, page = 1, limit = 20, status, restauran
   };
 }
 
+/**
+ * What a rider sees of an order while they are delivering it: the same field names as other roles
+ * get, without account IDs, refunds, history or payment references.
+ */
+async function getOrderForAssignedRider({ orderId, auth }) {
+  const prisma = requirePrisma();
+  // activeOrderKey is cleared when a delivery ends or is released, which ends this access too.
+  const assignment = await prisma.deliveryAssignment.findUnique({
+    where: { activeOrderKey: orderId },
+    select: { id: true, riderProfile: { select: { userId: true } } },
+  });
+  if (assignment?.riderProfile.userId !== auth.userId) {
+    // Same answer for an unknown order, so order IDs can't be probed.
+    throw new AppError('You do not have permission to access this order.', 403, 'FORBIDDEN');
+  }
+
+  const [row, view] = await Promise.all([
+    prisma.order.findUnique({
+      where: { id: orderId },
+      include: {
+        restaurant: { select: { id: true, name: true, slug: true, city: true } },
+        items: true,
+        payments: { orderBy: { createdAt: 'desc' }, take: 1 },
+      },
+    }),
+    getAssignmentView(assignment.id),
+  ]);
+  const order = formatOrder(row);
+  const [payment] = order.payments;
+  return {
+    order: {
+      ...view.order,
+      restaurantId: order.restaurantId,
+      restaurant: order.restaurant,
+      items: order.items,
+      totalAmount: order.totalAmount,
+      currency: order.currency,
+      // Tells the rider whether to collect cash.
+      payment: payment ? { method: payment.method, status: payment.status } : null,
+      placedAt: order.placedAt,
+      readyAt: order.readyAt,
+    },
+    assignment: view.assignment,
+  };
+}
+
 export async function getOrderById({ orderId, auth }) {
+  if (auth?.activeRole === 'RIDER') {
+    return getOrderForAssignedRider({ orderId, auth });
+  }
   if (!auth || !ORDER_ALLOWED_ROLES.has(auth.activeRole)) {
     throw new AppError('Insufficient role permissions for this action.', 403, 'FORBIDDEN');
   }

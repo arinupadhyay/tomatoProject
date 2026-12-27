@@ -505,9 +505,15 @@ export async function reconcilePaymentStatus({ paymentId, auth }) {
   };
 }
 
-export async function handlePaymentWebhook({ provider, rawBody, headers, body }) {
+export async function handlePaymentWebhook({
+  provider,
+  rawBody,
+  headers,
+  body,
+  requireTimestamp = false,
+}) {
   const gateway = getPaymentGateway(provider);
-  const event = gateway.verifyAndParseWebhook({ rawBody, headers });
+  const event = gateway.verifyAndParseWebhook({ rawBody, headers, requireTimestamp });
 
   const prisma = requirePrisma();
   const idemKey = `${provider}:${event.eventId}`;

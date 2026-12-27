@@ -1,3 +1,4 @@
+import { env } from '../config/env.js';
 import {
   handlePaymentWebhook,
   initiateOrderPayment,
@@ -34,8 +35,11 @@ export async function postReconcilePayment(req, res) {
 }
 
 export async function postPaymentWebhook(req, res) {
+  const namedProvider = req.validated?.params.provider;
   const result = await handlePaymentWebhook({
-    provider: req.validated.params.provider,
+    provider: namedProvider ?? env.paymentProvider,
+    // Only /webhooks/:provider still takes the mock gateway's older headers without a timestamp.
+    requireTimestamp: !namedProvider,
     rawBody: req.rawBody,
     headers: req.headers,
     body: req.body,

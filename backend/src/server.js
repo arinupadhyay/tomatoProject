@@ -3,6 +3,7 @@ import {
   env,
   logEnvStatus,
   validateDispatchConfig,
+  validateEvalConfig,
   validatePaymentConfig,
   validateRoutingConfig,
   validateSupportConfig,
@@ -38,6 +39,7 @@ export function createServerLifecycle({
   validateRouting = validateRoutingConfig,
   validateDispatch = validateDispatchConfig,
   validateSupport = validateSupportConfig,
+  validateEval = validateEvalConfig,
   connectMongo = connectMongoDB,
   disconnectMongo = disconnectMongoDB,
   connectMysql = connectMySQL,
@@ -156,6 +158,7 @@ export function createServerLifecycle({
     validateRouting(config);
     validateDispatch(config);
     validateSupport(config);
+    validateEval(config);
 
     const [mongoResult, mysqlResult, redisResult] = await Promise.allSettled([
       connectMongo(),

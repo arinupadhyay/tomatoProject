@@ -29,6 +29,7 @@
     "test:rider-delivery": "node scripts/test-rider-delivery.js",
     "test:tracking": "node scripts/test-tracking.js",
     "test:support": "node scripts/test-support.js",
+    "test:api-contracts": "node scripts/test-api-contracts.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate"
   },

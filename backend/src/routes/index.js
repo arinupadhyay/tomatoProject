@@ -2,6 +2,7 @@ import { Router } from 'express';
 import adminRoutes from './admin.routes.js';
 import authRoutes from './auth.routes.js';
 import discoveryRoutes from './discovery.routes.js';
+import evalRoutes from './eval.routes.js';
 import healthRoutes from './health.routes.js';
 import orderRoutes from './order.routes.js';
 import paymentRoutes from './payment.routes.js';
@@ -21,5 +22,6 @@ router.use('/payments', paymentRoutes);
 router.use('/riders', riderRoutes);
 router.use('/admin', adminRoutes);
 router.use('/support', supportRoutes);
+router.use('/eval', evalRoutes);
 
 export default router;

@@ -108,6 +108,14 @@ export const env = {
   jwtRefreshExpiresIn: process.env.JWT_REFRESH_EXPIRES_IN?.trim() || '7d',
   paymentProvider: process.env.PAYMENT_PROVIDER?.trim() || 'mock_gateway',
   paymentWebhookSecret: process.env.PAYMENT_WEBHOOK_SECRET?.trim() || '',
+  paymentWebhookToleranceSec: parseBoundedInt(process.env.PAYMENT_WEBHOOK_TOLERANCE_SEC, 300, {
+    min: 1,
+    max: 3600,
+    name: 'PAYMENT_WEBHOOK_TOLERANCE_SEC',
+  }),
+  // Anything other than exactly 'true' keeps evaluation mode off.
+  evalModeEnabled: process.env.EVAL_MODE_ENABLED?.trim() === 'true',
+  evalSecret: process.env.EVAL_SECRET?.trim() || '',
   refundWorkerEnabled: process.env.REFUND_WORKER_ENABLED
     ? process.env.REFUND_WORKER_ENABLED.trim().toLowerCase() !== 'false'
     : true,
@@ -344,6 +352,31 @@ export function validateSupportConfig(config = env) {
       '[Support] AI_SUPPORT_PROVIDER is set, but AI_SUPPORT_MODEL or ANTHROPIC_API_KEY is missing. Support answers will not use AI.',
     );
   }
+}
+
+const EVAL_SECRET_MIN_LENGTH = 32;
+
+/** Why evaluation mode must not run with this configuration, or null when it may. */
+export function getEvalConfigProblem(config = env) {
+  if (config.nodeEnv === 'production') {
+    return 'EVAL_MODE_ENABLED=true is forbidden in production (NODE_ENV=production).';
+  }
+  if (!config.evalSecret || config.evalSecret.length < EVAL_SECRET_MIN_LENGTH) {
+    return `EVAL_SECRET must have at least ${EVAL_SECRET_MIN_LENGTH} characters when EVAL_MODE_ENABLED=true.`;
+  }
+  return null;
+}
+
+/** Stops startup when evaluation mode is switched on unsafely. */
+export function validateEvalConfig(config = env) {
+  if (!config.evalModeEnabled) {
+    return;
+  }
+  const problem = getEvalConfigProblem(config);
+  if (problem) {
+    throw new Error(problem);
+  }
+  console.warn('[Eval] Evaluation mode is ON: POST /api/eval/actors issues test accounts.');
 }
 
 /**

@@ -41,7 +41,9 @@ router.post(
   postReconcilePayment,
 );
 
-// Public webhook endpoint (authenticated strictly by provider HMAC signature verification)
+// Public webhook endpoints (authenticated strictly by provider HMAC signature verification).
+// /webhook is for the configured PAYMENT_PROVIDER; /webhooks/:provider names it in the path.
+router.post('/webhook', postPaymentWebhook);
 router.post(
   '/webhooks/:provider',
   validate(webhookProviderParamsSchema),

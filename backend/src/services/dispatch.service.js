@@ -387,26 +387,53 @@ function formatPickup(restaurant) {
   };
 }
 
-/** Open offers for a rider. The customer's address is only shared once an offer is accepted. */
-export async function listRiderOffers({ riderId }) {
-  const offers = await requirePrisma().deliveryOffer.findMany({
-    where: { riderProfileId: riderId, status: 'PENDING', expiresAt: { gt: new Date() } },
-    orderBy: { offeredAt: 'asc' },
-    include: {
-      order: { select: { orderNumber: true, restaurant: { select: PICKUP_SELECT } } },
-    },
-  });
+/**
+ * A rider's own offers: the open ones unless another status, or ALL, is asked for. An offer whose
+ * time is up counts as EXPIRED even before the worker has closed it, as in acceptOffer. The
+ * customer's address is only shared once an offer is accepted.
+ */
+export async function listRiderOffers({ riderId, status = 'PENDING', page = 1, limit = 20 }) {
+  const prisma = requirePrisma();
+  const now = new Date();
+  const statusFilter = {
+    ALL: {},
+    PENDING: { status: 'PENDING', expiresAt: { gt: now } },
+    EXPIRED: { OR: [{ status: 'EXPIRED' }, { status: 'PENDING', expiresAt: { lte: now } }] },
+  }[status] ?? { status };
+  const where = { riderProfileId: riderId, ...statusFilter };
+  // Open offers: the one that runs out first. Past offers: the latest first.
+  const direction = status === 'PENDING' ? 'asc' : 'desc';
+
+  const [total, offers] = await Promise.all([
+    prisma.deliveryOffer.count({ where }),
+    prisma.deliveryOffer.findMany({
+      where,
+      skip: (page - 1) * limit,
+      take: limit,
+      orderBy: [{ offeredAt: direction }, { id: direction }],
+      include: {
+        order: { select: { orderNumber: true, restaurant: { select: PICKUP_SELECT } } },
+      },
+    }),
+  ]);
   return {
-    offers: offers.map((offer) => ({
-      id: offer.id,
-      orderId: offer.orderId,
-      orderNumber: offer.order.orderNumber,
-      status: offer.status,
-      distanceMeters: offer.distanceMeters,
-      offeredAt: offer.offeredAt,
-      expiresAt: offer.expiresAt,
-      pickup: formatPickup(offer.order.restaurant),
-    })),
+    offers: offers.map((offer) => {
+      const isPending = offer.status === 'PENDING';
+      const isActionable = isPending && offer.expiresAt > now;
+      return {
+        id: offer.id,
+        orderId: offer.orderId,
+        orderNumber: offer.order.orderNumber,
+        status: isPending && !isActionable ? 'EXPIRED' : offer.status,
+        isActionable,
+        distanceMeters: offer.distanceMeters,
+        offeredAt: offer.offeredAt,
+        expiresAt: offer.expiresAt,
+        respondedAt: offer.respondedAt,
+        pickup: formatPickup(offer.order.restaurant),
+      };
+    }),
+    pagination: { page, limit, total, totalPages: Math.max(1, Math.ceil(total / limit)) },
   };
 }
 

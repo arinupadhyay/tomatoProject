@@ -242,6 +242,14 @@ export async function loginUser({ email, phone, password, role, deviceInfo, ip }
   }
 
   const activeRole = chooseInitialActiveRole(roles, role);
+  return startUserSession({ user, activeRole, deviceInfo, ip });
+}
+
+/**
+ * Starts a device session for a user whose identity and role the caller has already verified.
+ */
+export async function startUserSession({ user, activeRole, deviceInfo, ip }) {
+  const roles = user.roles.map((r) => r.role);
   const refreshTtlSeconds = parseDurationToSeconds(env.jwtRefreshExpiresIn, 7 * 86400);
 
   const initRefresh = signRefreshToken({ userId: user.id, familyId: 'pending' });

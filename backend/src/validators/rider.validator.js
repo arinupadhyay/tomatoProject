@@ -8,7 +8,16 @@ const offerParams = riderIdParams.extend({
   offerId: z.string().uuid('Offer ID must be a valid UUID.'),
 });
 
-export const riderIdParamSchema = { params: riderIdParams };
+export const listRiderOffersSchema = {
+  params: riderIdParams,
+  query: z.object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(50).default(20),
+    status: z
+      .enum(['PENDING', 'ACCEPTED', 'REJECTED', 'EXPIRED', 'CANCELLED', 'ALL'])
+      .default('PENDING'),
+  }),
+};
 
 export const updateRiderLocationSchema = {
   params: riderIdParams,
