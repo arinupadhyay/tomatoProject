@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import addressRoutes from './address.routes.js';
 import adminRoutes from './admin.routes.js';
 import authRoutes from './auth.routes.js';
 import discoveryRoutes from './discovery.routes.js';
@@ -17,6 +18,7 @@ router.use('/health', healthRoutes);
 router.use('/auth', authRoutes);
 router.use('/discover/restaurants', discoveryRoutes);
 router.use('/restaurants', restaurantRoutes);
+router.use('/addresses', addressRoutes);
 router.use('/orders', orderRoutes);
 router.use('/payments', paymentRoutes);
 router.use('/riders', riderRoutes);

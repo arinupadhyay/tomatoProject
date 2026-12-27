@@ -288,7 +288,7 @@ export async function provisionEvalActors({
       role: 'CUSTOMER',
       fullName: `Evaluation Customer ${number}`,
       related: {
-        // There is no address API yet, and an order needs a saved address.
+        // An order needs a saved address, so evaluators don't have to create one first.
         addresses: {
           create: {
             label: 'Evaluation',

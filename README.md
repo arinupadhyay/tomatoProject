@@ -30,7 +30,7 @@ tomatoProject/
 │   ├── .env.example
 │   ├── .gitignore
 │   ├── package.json
-│   ├── docs/               # API contracts and support API
+│   ├── docs/               # API contracts, address and support APIs
 │   ├── prisma/             # MySQL schema and migrations
 │   ├── scripts/            # test suites
 │   └── src/
@@ -190,6 +190,7 @@ The endpoint reports server status and the current state of the MySQL, MongoDB a
 | --- | --- | --- |
 | `POST /api/auth/register`, `/login`, `/refresh` | Anyone | Accounts and sessions. Customers and riders can register |
 | `GET /api/discover/restaurants`, `/:id/menu` | Anyone | Restaurants and menus |
+| `GET /api/addresses`, `POST /api/addresses` | Customer | Lists and saves their own delivery addresses. An order needs one |
 | `POST /api/orders` with an `Idempotency-Key` header | Customer | Places an order once per key |
 | `POST /api/orders/:id/cancel` | Customer, restaurant, admin | Cancels, with a refund if one is due |
 | `POST /api/payments/initiate` | Customer | Starts an online payment |
@@ -216,7 +217,7 @@ Invoke-RestMethod -Method Post "http://localhost:5000/api/orders/$OrderId/status
   -Body '{"status": "PREPARING"}'
 ```
 
-See [backend/docs/api-contracts.md](backend/docs/api-contracts.md) for roles, request and response examples, errors, retry behaviour, evaluation mode and known limitations.
+See [backend/docs/api-contracts.md](backend/docs/api-contracts.md) for roles, request and response examples, errors, retry behaviour, evaluation mode and known limitations, and [backend/docs/addresses-api.md](backend/docs/addresses-api.md) for the address fields.
 
 ## Customer Support
 
@@ -309,7 +310,7 @@ To walk through it by hand, start the server with `EVAL_MODE_ENABLED=true`, an `
 
 Each suite is `npm --prefix backend run test:<name>`; [backend/package.json](backend/package.json) lists them all. There are two kinds:
 
-- `order-journey`, `api-contracts`, `rider-dispatch`, `rider-delivery`, `tracking` and `support` only use the `TEST_...` stores shown above. Only the first two need MongoDB.
+- `order-journey`, `api-contracts`, `addresses`, `rider-dispatch`, `rider-delivery`, `tracking` and `support` only use the `TEST_...` stores shown above. Only the first three need MongoDB.
 - **All other suites use `DATABASE_URL`, `REDIS_URL` and `MONGODB_URI`, and change data there.** Point these at throwaway databases first, by setting them in the terminal, which wins over `backend/.env`. Never run them on real data.
 
 Use a new MySQL database and an empty Redis database for each suite.
@@ -328,7 +329,7 @@ These details were not confirmed by the internship brief. They are this project'
 - **The backend can't run with `NODE_ENV=production` yet**, because the simulated gateway is refused there and no real one exists.
 - **Routes are simulated by default.** `mock_routing` estimates from the straight-line distance, and such ETAs are marked `isApproximate`. The `google_routes` adapter has only been tested with simulated Google responses.
 - **No load test has been done.** There is no verified benchmark for 50,000 orders per day or any other volume.
-- **Customers can't save an address through the API yet.** Only evaluation customers have one, so a newly registered customer can't place an order.
+- **Saved addresses can't be edited or deleted** through the API yet, only listed and added.
 - **Rate limits:** an evaluator sending everything from one IP address can reach them and gets 429 `RATE_LIMITED`.
   - All endpoints together: 120 requests per minute per IP address.
   - `POST /api/auth/register`, `/login` and `/refresh` together: 20 requests per 15 minutes per IP address. Tokens from `POST /api/eval/actors` don't count towards this.

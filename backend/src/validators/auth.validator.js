@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-const phoneRegex = /^\+?[1-9]\d{6,14}$/;
+export const phoneRegex = /^\+?[1-9]\d{6,14}$/;
 
 export const registerSchema = {
   body: z

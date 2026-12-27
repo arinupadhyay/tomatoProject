@@ -197,7 +197,7 @@ The lists are shortened here. `id` is the one the other endpoints take: the ride
 
 - Restaurants are approved, open and have three dishes. They are at most 500 m from the centre, riders 1 km and customers 2 km.
 - Riders are verified, available and online at `location`, their starting position. Being online lasts `RIDER_LOCATION_TTL_SEC` (60 seconds). After that a rider needs a position update from `POST /api/riders/:id/location`, or another call to this endpoint.
-- Customers have a saved address, `deliveryAddressId`, for placing orders.
+- Customers have a saved address, `deliveryAddressId`, for placing orders. They can save more with [POST /api/addresses](addresses-api.md).
 
 **Repeated and simultaneous requests** return the same actors with new sessions. A larger count adds actors and a smaller one returns fewer; nothing is deleted. Each call makes riders available again with the requested capacity, but never below the deliveries they already have. A different centre has its own riders, restaurants and customers, so existing ones never move. There is one admin for all of them. If MySQL is reset but MongoDB is not, new restaurants replace the old catalog entries. Actors an admin has suspended, unverified or disabled stay that way.
 
