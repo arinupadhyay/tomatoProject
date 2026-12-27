@@ -39,6 +39,7 @@ tomatoProject/
 │       ├── ai/             # optional AI provider for support
 │       ├── config/
 │       ├── controllers/
+│       ├── docs/           # OpenAPI document and page for /docs
 │       ├── gateways/       # payment providers (only a simulated one)
 │       ├── middleware/
 │       ├── models/         # MongoDB
@@ -189,6 +190,7 @@ The endpoint reports server status and the current state of the MySQL, MongoDB a
 
 | Endpoint | Who | What it does |
 | --- | --- | --- |
+| `GET /docs`, `/docs/openapi.json` | Anyone | The API reference as a page, and as an OpenAPI 3.1 document |
 | `POST /api/auth/register`, `/login`, `/refresh` | Anyone | Accounts and sessions. Customers and riders can register |
 | `GET /api/discover/restaurants`, `/:id/menu` | Anyone | Restaurants and menus |
 | `GET /api/addresses`, `POST /api/addresses` | Customer | Lists and saves their own delivery addresses. An order needs one |

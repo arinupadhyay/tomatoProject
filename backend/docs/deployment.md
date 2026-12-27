@@ -144,5 +144,6 @@ curl.exe -s -o NUL -w '%{http_code}\n' --parallel "$Url/api/health?n=[1-620]" | 
 ## Checking the live server
 
 1. `GET /api/health` shows MySQL, MongoDB and Redis as connected.
-2. `POST /api/eval/actors` returns actors with tokens.
-3. Follow the [walkthrough in the README](../../README.md#demonstrating-the-order-journey) once with the live address.
+2. `GET /docs` shows the API reference.
+3. `POST /api/eval/actors` returns actors with tokens.
+4. Follow the [walkthrough in the README](../../README.md#demonstrating-the-order-journey) once with the live address.

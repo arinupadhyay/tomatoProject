@@ -4,6 +4,8 @@ All paths start with `/api`. Successful responses are `{ "status": "ok", "data":
 
 Any endpoint can also answer 400 `VALIDATION_ERROR`, 401 for a missing or invalid session, and 429 `RATE_LIMITED` (`API_RATE_LIMIT_PER_MIN` requests per minute per IP address, 120 by default). `POST /api/auth/register`, `/login` and `/refresh` also share a stricter limit of 20 requests per 15 minutes per IP address. The tokens from `POST /api/eval/actors` don't count towards it, but refreshing them does. A 429 has a `Retry-After` header with the seconds to wait.
 
+A running server describes all of these requests at `/docs`, and as an OpenAPI 3.1 document at `/docs/openapi.json`.
+
 ## The brief's contract
 
 | Request | Top-level fields |

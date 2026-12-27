@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import { env } from './config/env.js';
+import docsRoutes from './routes/docs.routes.js';
 import apiRoutes from './routes/index.js';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { apiRateLimiter } from './middleware/rateLimiter.js';
@@ -34,6 +35,9 @@ app.use(
 
 // Apply general API rate limiting and mount all API routes under /api.
 app.use('/api', apiRateLimiter, apiRoutes);
+
+// The API reference: a page, and the OpenAPI document at /docs/openapi.json.
+app.use('/docs', docsRoutes);
 
 // Handle unknown routes and forward errors to centralised handler.
 app.use(notFoundHandler);

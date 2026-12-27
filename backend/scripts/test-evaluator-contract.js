@@ -290,6 +290,35 @@ async function runTests(prisma) {
     const final = await readOrder(order.id);
     assert.deepEqual([final.id, final.status, final.total], [order.id, 'DELIVERED', order.total]);
   });
+
+  console.log('GET /docs');
+  await test('the API reference lists the brief\'s endpoints, and only ones that exist', async () => {
+    const { status, json } = await call('GET', '/docs/openapi.json');
+    assert.deepEqual([status, json.openapi], [200, '3.1.0']);
+    const operations = Object.entries(json.paths).flatMap(([path, item]) =>
+      Object.entries(item).map(([method, operation]) => ({ method, path, operation })),
+    );
+    const names = operations.map(({ method, path }) => `${method.toUpperCase()} ${path}`);
+    for (const name of [
+      'POST /api/orders', 'GET /api/orders/{id}', 'POST /api/orders/{id}/status', 'GET /api/orders/{id}/track',
+      'POST /api/riders/{id}/location', 'GET /api/riders/{id}/offers', 'POST /api/riders/{id}/offers/{offerId}/accept',
+      'POST /api/payments/webhook', 'POST /api/eval/actors',
+    ]) {
+      assert.ok(names.includes(name), name);
+    }
+    for (const { method, path, operation } of operations) {
+      const url = path.replace(/\{\w+\}/g, () => crypto.randomUUID());
+      const res = await call(method.toUpperCase(), url);
+      assert.notEqual(res.json.code, 'ROUTE_NOT_FOUND', `${method} ${path}`);
+      if (operation.security.length > 0) assert.equal(res.status, 401, `${method} ${path}`);
+    }
+
+    const page = await fetch(`${baseUrl}/docs`);
+    assert.equal(page.status, 200);
+    assert.match(page.headers.get('content-type'), /text\/html/);
+    const html = await page.text();
+    for (const { path } of operations) assert.ok(html.includes(path), path);
+  });
 }
 
 /** Removes everything the run created. The database was empty when it was claimed. */
@@ -318,6 +347,7 @@ try {
     PAYMENT_WEBHOOK_SECRET: WEBHOOK_SECRET,
     EVAL_MODE_ENABLED: 'true',
     EVAL_SECRET: '',
+    API_RATE_LIMIT_PER_MIN: '600',
     REFUND_WORKER_INTERVAL_MS: '500',
     DISPATCH_POLL_INTERVAL_MS: '500',
   });
