@@ -42,7 +42,7 @@ Customers only, with an `Idempotency-Key` header. The brief doesn't show the bod
 | `paymentMethod` | no | `UPI` if left out. Also `CARD`, `NET_BANKING`, `WALLET` and `CASH_ON_DELIVERY` |
 | `notes` | no | Up to 500 characters |
 
-The names also work in snake_case, as the brief writes its own: `{"restaurant_id": "...", "items": [{"menu_item_id": "...", "quantity": 1}]}` is a complete order. If both spellings are sent, the first one in the table counts.
+The names also work in snake_case, as the brief writes its own: `{"restaurant_id": "...", "items": [{"menu_item_id": "...", "quantity": 1}]}` is a complete order. If both spellings are sent, the one in the table counts.
 
 A new order gets 201. Repeating the request with the same key returns the same order with `"replayed": true`; a different body with that key gets 409 `IDEMPOTENCY_KEY_MISMATCH`.
 

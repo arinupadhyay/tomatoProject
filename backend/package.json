@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
+    "simulate": "node scripts/simulate.js",
     "admin:create": "node scripts/create-admin.js",
     "test:mongodb": "node scripts/test-mongodb.js",
     "test:mysql": "node scripts/test-mysql.js",

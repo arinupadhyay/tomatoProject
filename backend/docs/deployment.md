@@ -113,7 +113,7 @@ Without a terminal, add `--confirm-database DATABASE` and give the password as t
 
 Above a limit the answer is 429 `RATE_LIMITED` with a `Retry-After` header. The counts are in Redis, so all processes share them and a restart doesn't reset them.
 
-**Load from one address:** 100 riders who each send a position every 5 seconds are 1,200 requests per minute, and orders, offers and tracking come on top. The default of 6,000 leaves room for that, even if everything comes from one IP address.
+**Load from one address:** 100 riders who each send a position every 5 seconds are 1,200 requests per minute, and orders, offers and tracking come on top. The default of 6,000 leaves room for that, even if everything comes from one IP address, as long as each rider looks for offers every 2 seconds or less often. **It is too low for faster polling:** 100 riders who ask every second use 6,000 requests for that alone, and the rest get 429. If the load test may poll that fast from one address, set `API_RATE_LIMIT_PER_MIN` to `30000`. The sign-in limit is separate and still shows rate limiting.
 
 **Showing it live.** The 21st sign-in request within 15 minutes is refused. The requests have no body, so the first 20 answer 400. Afterwards you can't sign in from the same address for up to 15 minutes, but tokens you already have still work.
 

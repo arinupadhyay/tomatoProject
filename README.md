@@ -1,6 +1,6 @@
 # Tomato — Customer Application
 
-Initial monorepo setup for **Tomato**, a production-oriented food delivery platform.
+**Tomato Live** is the backend of a food delivery platform: orders, payments, dispatch to riders, live tracking and customer support. The frontend is only a starter page.
 
 ## Architecture
 
@@ -32,7 +32,7 @@ tomatoProject/
 │   ├── package.json
 │   ├── docs/               # API contracts, address and support APIs, deployment
 │   ├── prisma/             # MySQL schema and migrations
-│   ├── scripts/            # test suites, admin:create
+│   ├── scripts/            # test suites, simulate, admin:create
 │   └── src/
 │       ├── app.js
 │       ├── server.js       # startup, workers, shutdown
@@ -176,9 +176,9 @@ Or from the root directory:
 npm run dev:frontend
 ```
 
-### 5. Verify Health Check!!!!!!!
+### 5. Check That It Runs
 
-With the backend running, visit or curl:::
+With the backend running, visit or curl:
 
 ```bash
 curl http://localhost:5000/api/health
@@ -311,6 +311,27 @@ To walk through it by hand, start the server with `EVAL_MODE_ENABLED=true`. Then
 
 [backend/docs/api-contracts.md](backend/docs/api-contracts.md) has the exact requests, including how to sign the webhook with `openssl`.
 
+## Simulating Dispatch Under Load
+
+`npm run simulate` creates 200 orders and 100 moving riders over HTTP. Every order is paid by a signed webhook, prepared, offered, accepted and delivered. Riders send a position every 5 seconds. Each accept is sent twice at once, and also by a rider who was not offered the order. The command fails if an order gets two riders, a rider has more orders than their capacity, or an order isn't delivered.
+
+It needs a running server with `EVAL_MODE_ENABLED=true` and the same `PAYMENT_WEBHOOK_SECRET`. **It creates real rows there**, so only use a server with throwaway data.
+
+```bash
+npm --prefix backend run simulate -- --url http://localhost:5000
+npm --prefix backend run simulate -- --orders 300 --riders 100 --seconds 120   # the brief's load
+```
+
+The other options are at the top of [backend/scripts/simulate.js](backend/scripts/simulate.js).
+
+## How Dispatch Stays Correct
+
+- **Work comes from a durable queue, not from the request.** A `READY` order is a row in MySQL. The dispatch worker finds it, and a request only wakes the worker. A restart loses nothing.
+- **One order never gets two riders.** Offering and accepting lock the order row, then the rider row, always in that order. `activeOrderKey` is unique on offers and on assignments, so MySQL refuses a second open one even if the code were wrong.
+- **A rider never exceeds their capacity.** Under the rider lock, open offers count towards the capacity before a new offer is made. Accepting raises the count only while it is below `maxCapacity`.
+- **Accepting too late:** the time limit is checked under the same locks. After 30 seconds the answer is 409 `OFFER_EXPIRED`, whether or not the worker has closed the offer yet. The order then goes to the next nearest rider and is not offered to the same one again.
+- **Location writes scale** because a ping writes nothing to MySQL. It only reads the account and the rider there, by key, to check access. One Redis script updates the rider's `GEO` entry, last position and a 60-second heartbeat. It ignores a position older than the stored one. MongoDB keeps one position per rider every 30 seconds, without delaying the request. A rider without a heartbeat is left out of the search.
+
 ## Tests
 
 Each suite is `npm --prefix backend run test:<name>`; [backend/package.json](backend/package.json) lists them all.
@@ -341,7 +362,7 @@ The evaluation endpoint, offers, order fields, webhook body and webhook signatur
 - **Payments are simulated.** `mock_gateway` is the only payment provider. No money moves. It keeps its orders, payments and refunds in the memory of one server process, so they are lost on a restart and not shared between processes. Orders and payments in MySQL are not affected.
 - **The backend can't run with `NODE_ENV=production` yet**, because the simulated gateway is refused there and no real one exists. Use `staging` for the evaluation.
 - **Routes are simulated by default.** `mock_routing` estimates from the straight-line distance, and such ETAs are marked `isApproximate`. The `google_routes` adapter has only been tested with simulated Google responses.
-- **No load test has been done.** There is no verified benchmark for 50,000 orders per day or any other volume.
+- **Load:** `npm run simulate` has only been run on one development machine, with the databases on it too. 300 orders in 2 minutes with 100 riders were all delivered, without a double assignment. There is no benchmark of a hosted server or for 50,000 orders per day.
 - **Orders placed before the migration `widen_order_address_snapshot`** keep their stored address. If it was longer than 500 characters, its end was cut off and is not restored.
 - **Saved addresses can't be edited or deleted** through the API yet, only listed and added.
 - **Rate limits:** an evaluator sending everything from one IP address can reach them and gets 429 `RATE_LIMITED`.
