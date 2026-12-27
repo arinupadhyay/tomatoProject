@@ -127,7 +127,7 @@ cp frontend/.env.example frontend/.env
 | `PAYMENT_WEBHOOK_TOLERANCE_SEC` | Largest allowed age, or lead, of a webhook's signed timestamp (1 to 3600) | `300` |
 | `EVAL_MODE_ENABLED` | Turns on `POST /api/eval/actors`. Refused in production | `false` |
 | `EVAL_SECRET` | Optional, at least 32 characters. Sent as `X-Eval-Secret`, it adds an admin to that endpoint's answer | *(empty)* |
-| `API_RATE_LIMIT_PER_MIN` | Requests per minute from one IP address, all endpoints together (10 to 100000) | `120` |
+| `API_RATE_LIMIT_PER_MIN` | Requests per minute from one IP address, all endpoints together (10 to 100000) | `6000` |
 | `SUPPORT_RATE_LIMIT_PER_MIN` | Support questions per customer per minute | `10` |
 | `AI_SUPPORT_PROVIDER` | AI wording for support answers (`none`, `anthropic`) | `none` |
 | `AI_SUPPORT_MODEL` | Claude model ID, required to use AI | *(empty — AI off)* |
@@ -343,7 +343,7 @@ The evaluation endpoint, offers, order fields, webhook body and webhook signatur
 - **Orders placed before the migration `widen_order_address_snapshot`** keep their stored address. If it was longer than 500 characters, its end was cut off and is not restored.
 - **Saved addresses can't be edited or deleted** through the API yet, only listed and added.
 - **Rate limits:** an evaluator sending everything from one IP address can reach them and gets 429 `RATE_LIMITED`.
-  - All endpoints together: `API_RATE_LIMIT_PER_MIN` requests per minute per IP address, 120 by default. [deployment.md](backend/docs/deployment.md#rate-limits) has the evaluation value and a live demonstration.
+  - All endpoints together: `API_RATE_LIMIT_PER_MIN` requests per minute per IP address, 6,000 by default. [deployment.md](backend/docs/deployment.md#rate-limits) explains the value and has a live demonstration.
   - `POST /api/auth/register`, `/login` and `/refresh` together: 20 requests per 15 minutes per IP address, not a setting. Tokens from `POST /api/eval/actors` don't count towards this.
   - The counts are kept in Redis and shared by all backend processes that use it. Without Redis each process counts for itself, so the total allowed grows with the number of processes.
   - Behind a reverse proxy, `TRUST_PROXY` must be set, or all clients share one limit.

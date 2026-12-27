@@ -13,7 +13,8 @@ import { connectMySQL, disconnectMySQL, getPrismaClient } from '../src/config/my
 import { connectRedis, disconnectRedis, getRedisClient } from '../src/config/redis.js';
 import { startServer } from './lib/serverProcess.js';
 
-const LIMIT = 600;
+const LIMIT = 6000; // the default: no server here sets API_RATE_LIMIT_PER_MIN, except in the last tests
+const BATCH = 100;
 
 let passed = 0;
 async function test(name, fn) {
@@ -31,11 +32,11 @@ const login = (server, ip) =>
     body: JSON.stringify({ email: 'nobody@example.com', password: 'wrong password' }),
   });
 
-/** Sends `count` requests, 20 at a time, to the servers in turn. Counts the answers by status. */
+/** Sends `count` requests, BATCH at a time, to the servers in turn. Counts the answers by status. */
 async function sendMany(send, servers, count, ip) {
   const statuses = {};
-  for (let sent = 0; sent < count; sent += 20) {
-    const size = Math.min(20, count - sent);
+  for (let sent = 0; sent < count; sent += BATCH) {
+    const size = Math.min(BATCH, count - sent);
     const answers = await Promise.all(
       Array.from({ length: size }, async (_, i) => {
         const res = await send(servers[i % servers.length], ip);
@@ -58,7 +59,7 @@ async function assertRefused(res, windowSec) {
 }
 
 async function runTests(servers, redis) {
-  await test(`${LIMIT} requests a minute pass over two processes together, and the next is refused`, async () => {
+  await test(`by default ${LIMIT} requests a minute pass over two processes together, and the next is refused`, async () => {
     assert.deepEqual(await sendMany(health, servers, LIMIT, '203.0.113.1'), { 200: LIMIT });
     for (const server of servers) await assertRefused(await health(server, '203.0.113.1'), 60);
   });
@@ -80,6 +81,15 @@ async function runTests(servers, redis) {
       assert.ok((await assertRefused(await login(server, '203.0.113.3'), 900)) > 800);
     }
     assert.equal((await health(servers[0], '203.0.113.3')).status, 200, 'other endpoints still answer');
+  });
+  await test('the limit is a setting', async () => {
+    const server = await startServer({ NODE_ENV: 'staging', MONGODB_URI: '', TRUST_PROXY: '1', API_RATE_LIMIT_PER_MIN: '30' });
+    try {
+      await server.ready();
+      assert.deepEqual(await sendMany(health, [server], 31, '203.0.113.4'), { 200: 30, 429: 1 });
+    } finally {
+      await server.stop();
+    }
   });
   await test('a limit that makes no sense stops the server', async () => {
     await Promise.all(
@@ -103,7 +113,7 @@ try {
       NODE_ENV: 'staging',
       MONGODB_URI: '',
       TRUST_PROXY: '1', // so that the test can choose the client's address
-      API_RATE_LIMIT_PER_MIN: String(LIMIT),
+      API_RATE_LIMIT_PER_MIN: '', // the default, whatever backend/.env says
     };
     servers.push(await startServer(settings), await startServer(settings));
     await Promise.all(servers.map((server) => server.ready()));
