@@ -252,8 +252,6 @@ export const env = {
   }),
 };
 
-export const isProduction = env.nodeEnv === 'production';
-
 const DEFAULT_IN_ATTEMPT_RETRY_BASE_MS = 200;
 const ROUTING_LEASE_SAFETY_OVERHEAD_MS = 2000;
 
@@ -304,6 +302,11 @@ export function computeMinSafeRoutingLeaseMs(config = env) {
  */
 export function validateRoutingConfig(config = env) {
   const prod = config?.nodeEnv === 'production';
+  if (!ALLOWED_ROUTING_PROVIDERS.has(config?.routingProvider)) {
+    throw new Error(
+      `Invalid ROUTING_PROVIDER "${config?.routingProvider}". Allowed values: ${[...ALLOWED_ROUTING_PROVIDERS].join(', ')}.`,
+    );
+  }
   if (prod && config.routingProvider === 'mock_routing') {
     throw new Error(
       'ROUTING_PROVIDER=mock_routing is forbidden in production (NODE_ENV=production). Configure google_routes.',
@@ -379,18 +382,68 @@ export function validateEvalConfig(config = env) {
   console.warn('[Eval] Evaluation mode is ON: POST /api/eval/actors issues test accounts to anyone who can reach it.');
 }
 
+const ALLOWED_NODE_ENVS = new Set(['development', 'test', 'staging', 'production']);
+const MIN_DEPLOYED_JWT_SECRET_LENGTH = 32;
+
+/**
+ * Stops startup when a secret the API can't work without is missing. Staging and production also
+ * refuse weak session secrets, because anyone who guesses one can sign in as any user.
+ *
+ * An unknown NODE_ENV is refused too: a typo such as "prod" would silently switch off everything
+ * that is only enforced in production. The messages name variables, never their values.
+ */
+export function validateSecretsConfig(config = env) {
+  if (!ALLOWED_NODE_ENVS.has(config.nodeEnv)) {
+    throw new Error(
+      `Invalid NODE_ENV "${config.nodeEnv}". Allowed values: ${[...ALLOWED_NODE_ENVS].join(', ')}.`,
+    );
+  }
+
+  const required = {
+    JWT_ACCESS_SECRET: config.jwtAccessSecret,
+    JWT_REFRESH_SECRET: config.jwtRefreshSecret,
+    PAYMENT_WEBHOOK_SECRET: config.paymentWebhookSecret,
+  };
+  const missing = Object.keys(required).filter((name) => !required[name]);
+  if (missing.length > 0) {
+    throw new Error(`Missing required environment variables: ${missing.join(', ')}. See backend/.env.example.`);
+  }
+
+  if (!['staging', 'production'].includes(config.nodeEnv)) {
+    return;
+  }
+  for (const name of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET']) {
+    if (required[name].length < MIN_DEPLOYED_JWT_SECRET_LENGTH || required[name].startsWith('replace-with-')) {
+      throw new Error(
+        `${name} must be a random value of at least ${MIN_DEPLOYED_JWT_SECRET_LENGTH} characters when NODE_ENV=${config.nodeEnv}.`,
+      );
+    }
+  }
+  if (config.jwtAccessSecret === config.jwtRefreshSecret) {
+    throw new Error('JWT_ACCESS_SECRET and JWT_REFRESH_SECRET must be different.');
+  }
+}
+
+/** Every provider with an adapter in src/gateways. */
+const ALLOWED_PAYMENT_PROVIDERS = new Set(['mock_gateway']);
+
 /**
  * Validates payment gateway configuration at startup.
- * Rejects mock/simulated payment providers in production so simulated mode
+ * Rejects providers that don't exist, and mock/simulated ones in production so simulated mode
  * can never be presented as real payment processing.
  */
-export function validatePaymentConfig() {
-  if (isProduction && env.paymentProvider === 'mock_gateway') {
+export function validatePaymentConfig(config = env) {
+  if (!ALLOWED_PAYMENT_PROVIDERS.has(config.paymentProvider)) {
+    throw new Error(
+      `Invalid PAYMENT_PROVIDER "${config.paymentProvider}". Allowed values: ${[...ALLOWED_PAYMENT_PROVIDERS].join(', ')}.`,
+    );
+  }
+  if (config.nodeEnv === 'production' && config.paymentProvider === 'mock_gateway') {
     throw new Error(
       'PAYMENT_PROVIDER=mock_gateway is forbidden in production (NODE_ENV=production). Configure a real payment provider.',
     );
   }
-  if (env.paymentProvider === 'mock_gateway') {
+  if (config.paymentProvider === 'mock_gateway') {
     console.warn('[Payment] Running in SIMULATED mock_gateway mode — not real payment processing.');
   }
 }

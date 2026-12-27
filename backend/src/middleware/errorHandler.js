@@ -1,4 +1,4 @@
-import { isProduction } from '../config/env.js';
+import { env } from '../config/env.js';
 import { AppError } from '../utils/AppError.js';
 
 /**
@@ -68,8 +68,10 @@ function normalizeError(err) {
     }
   }
 
+  // An unexpected message can hold SQL, file paths or host names, so only a developer sees it.
+  const showMessage = ['development', 'test'].includes(env.nodeEnv);
   return new AppError(
-    isProduction ? 'Internal server error' : err?.message || 'Something went wrong',
+    showMessage ? err?.message || 'Something went wrong' : 'Internal server error',
     err?.statusCode || 500,
     'INTERNAL_ERROR',
   );
@@ -84,6 +86,10 @@ export function errorHandler(err, req, res, next) {
 
   if (normalized.statusCode >= 500) {
     console.error(`[Error] ${req.method} ${req.originalUrl} -> ${err?.name || 'Error'}: ${err?.message || 'Unknown'}`);
+    // Stack traces stay in the server log and are never sent, whatever NODE_ENV is.
+    if (!(err instanceof AppError) && err?.stack) {
+      console.error(err.stack);
+    }
   }
 
   const response = {
@@ -94,10 +100,6 @@ export function errorHandler(err, req, res, next) {
 
   if (normalized.details) {
     response.details = normalized.details;
-  }
-
-  if (!isProduction && err?.stack && normalized.statusCode >= 500) {
-    response.stack = err.stack;
   }
 
   res.status(normalized.statusCode).json(response);

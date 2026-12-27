@@ -26,6 +26,9 @@ function makeBaseConfig(overrides = {}) {
   return {
     nodeEnv: 'development',
     port: 0,
+    jwtAccessSecret: 'test-access-secret',
+    jwtRefreshSecret: 'test-refresh-secret',
+    paymentWebhookSecret: 'test-webhook-secret',
     routingProvider: 'mock_routing',
     googleMapsApiKey: '',
     routingAttemptTimeoutMs: 2500,

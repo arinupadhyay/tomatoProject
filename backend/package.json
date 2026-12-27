@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "node --watch src/server.js",
     "start": "node src/server.js",
+    "admin:create": "node scripts/create-admin.js",
     "test:mongodb": "node scripts/test-mongodb.js",
     "test:mysql": "node scripts/test-mysql.js",
     "test:auth": "node scripts/test-auth.js",
@@ -33,6 +34,7 @@
     "test:api-contracts": "node scripts/test-api-contracts.js",
     "test:order-journey": "node scripts/test-order-journey.js",
     "test:evaluator-contract": "node scripts/test-evaluator-contract.js",
+    "test:deployment": "node scripts/test-deployment.js",
     "test:isolation-guard": "node scripts/test-isolation-guard.js",
     "prisma:generate": "prisma generate",
     "prisma:validate": "prisma validate"

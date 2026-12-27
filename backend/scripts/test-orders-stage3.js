@@ -676,13 +676,9 @@ async function runTests() {
 
     // D1. [UNIT] Production guard rejects mock_gateway when NODE_ENV=production
     {
-      const prevNodeEnv = env.nodeEnv;
-      const prevProvider = env.paymentProvider;
-      // Note: validatePaymentConfig reads `isProduction` (evaluated at module load),
-      // so verify non-production allows mock_gateway without throwing.
+      assert.equal(env.paymentProvider, 'mock_gateway');
       assert.doesNotThrow(() => validatePaymentConfig());
-      assert.equal(prevProvider, 'mock_gateway');
-      void prevNodeEnv;
+      assert.throws(() => validatePaymentConfig({ ...env, nodeEnv: 'production' }), /forbidden in production/);
     }
 
     // D2. [LIVE MYSQL + MOCK GATEWAY] Empty secret fails closed, missing/mismatched providerOrderId, invalid sig

@@ -6,6 +6,7 @@ import {
   validateEvalConfig,
   validatePaymentConfig,
   validateRoutingConfig,
+  validateSecretsConfig,
   validateSupportConfig,
 } from './config/env.js';
 import app from './app.js';
@@ -35,6 +36,7 @@ export function createServerLifecycle({
   expressApp = app,
   logger = console,
   logEnv = logEnvStatus,
+  validateSecrets = validateSecretsConfig,
   validatePayment = validatePaymentConfig,
   validateRouting = validateRoutingConfig,
   validateDispatch = validateDispatchConfig,
@@ -154,7 +156,8 @@ export function createServerLifecycle({
 
   async function startServer() {
     logEnv();
-    validatePayment();
+    validateSecrets(config);
+    validatePayment(config);
     validateRouting(config);
     validateDispatch(config);
     validateSupport(config);

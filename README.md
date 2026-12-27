@@ -30,9 +30,9 @@ tomatoProject/
 │   ├── .env.example
 │   ├── .gitignore
 │   ├── package.json
-│   ├── docs/               # API contracts, address and support APIs
+│   ├── docs/               # API contracts, address and support APIs, deployment
 │   ├── prisma/             # MySQL schema and migrations
-│   ├── scripts/            # test suites
+│   ├── scripts/            # test suites, admin:create
 │   └── src/
 │       ├── app.js
 │       ├── server.js       # startup, workers, shutdown
@@ -105,14 +105,14 @@ cp frontend/.env.example frontend/.env
 
 | Variable | Description | Default |
 | --- | --- | --- |
-| `NODE_ENV` | Runtime environment (`development`, `production`, `test`) | `development` |
+| `NODE_ENV` | Runtime environment (`development`, `test`, `staging`, `production`) | `development` |
 | `PORT` | Port the Express server listens on | `5000` |
 | `CLIENT_URL` | Allowed frontend origin for CORS | `http://localhost:5173` |
 | `MONGODB_URI` | MongoDB connection string for Mongoose | *(empty — skipped if unset)* |
 | `DATABASE_URL` | MySQL connection string for Prisma ORM | *(empty — the server doesn't start)* |
 | `SHADOW_DATABASE_URL` | Second, empty MySQL database, only for creating new migrations with `prisma migrate dev` | *(empty)* |
 | `REDIS_URL` | Redis connection string | *(empty — sign-in and dispatch off)* |
-| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Two different random secrets for session tokens | *(empty — sign-in refused)* |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | Two different random secrets for session tokens. At least 32 characters in staging and production | *(empty — the server doesn't start)* |
 | `JWT_ACCESS_EXPIRES_IN`, `JWT_REFRESH_EXPIRES_IN` | Token lifetimes | `15m`, `7d` |
 | `TRUST_PROXY` | Number of reverse proxies in front of the server | `0` |
 | `ROUTING_PROVIDER` | `mock_routing` (simulated, refused in production) or `google_routes` | `mock_routing` |
@@ -122,7 +122,7 @@ cp frontend/.env.example frontend/.env
 | `DISPATCH_OFFER_TIMEOUT_SEC` | How long a rider has to answer an offer | `30` |
 | `RIDER_LOCATION_TTL_SEC` | How long a rider counts as online after a position update | `60` |
 | `PAYMENT_PROVIDER` | Payment provider (only the simulated `mock_gateway` exists) | `mock_gateway` |
-| `PAYMENT_WEBHOOK_SECRET` | HMAC key for payment webhooks and payment verification | *(empty — both refused)* |
+| `PAYMENT_WEBHOOK_SECRET` | HMAC key for payment webhooks and payment verification | *(empty — the server doesn't start)* |
 | `PAYMENT_WEBHOOK_TOLERANCE_SEC` | Largest allowed age, or lead, of a webhook's signed timestamp (1 to 3600) | `300` |
 | `EVAL_MODE_ENABLED` | Turns on `POST /api/eval/actors`. Refused in production | `false` |
 | `EVAL_SECRET` | Optional, at least 32 characters. Sent as `X-Eval-Secret`, it adds an admin to that endpoint's answer | *(empty)* |
@@ -293,7 +293,7 @@ npm run test:order-journey
 
 It takes about 20 seconds, prints one line per step and removes what it created. It refuses to run on stores that contain data or that the app is configured to use.
 
-To walk through it by hand, start the server with `EVAL_MODE_ENABLED=true` and a `PAYMENT_WEBHOOK_SECRET`. Then follow these steps, with the tokens and IDs of the first one:
+To walk through it by hand, start the server with `EVAL_MODE_ENABLED=true`. Then follow these steps, with the tokens and IDs of the first one:
 
 1. `POST /api/eval/actors` returns riders, restaurants and customers, each with a `token`. Menus and address IDs are in `data`.
 2. The customer places the order with `POST /api/orders`, an `Idempotency-Key` header and this body: `{"restaurantId": "...", "deliveryAddressId": "...", "items": [{"menuItemId": "...", "quantity": 1}], "paymentMethod": "UPI"}`.
@@ -334,8 +334,7 @@ The evaluation endpoint, offers, order fields, webhook body and webhook signatur
 ## Known Limitations
 
 - **Payments are simulated.** `mock_gateway` is the only payment provider. No money moves. It keeps its orders, payments and refunds in the memory of one server process, so they are lost on a restart and not shared between processes. Orders and payments in MySQL are not affected.
-- **The backend can't run with `NODE_ENV=production` yet**, because the simulated gateway is refused there and no real one exists.
-- **There is no way to create the first admin** outside evaluation mode. Only an admin can approve restaurants and riders, so a real deployment needs one.
+- **The backend can't run with `NODE_ENV=production` yet**, because the simulated gateway is refused there and no real one exists. Use `staging` for the evaluation.
 - **Routes are simulated by default.** `mock_routing` estimates from the straight-line distance, and such ETAs are marked `isApproximate`. The `google_routes` adapter has only been tested with simulated Google responses.
 - **No load test has been done.** There is no verified benchmark for 50,000 orders per day or any other volume.
 - **Orders placed before the migration `widen_order_address_snapshot`** keep their stored address. If it was longer than 500 characters, its end was cut off and is not restored.
@@ -348,6 +347,10 @@ The evaluation endpoint, offers, order fields, webhook body and webhook signatur
 - **Cash on delivery** payments stay `PENDING` after the delivery.
 - **Refunds:** a refund the provider never settles stays in progress, without an alert.
 - **Frontend:** only a starter page. The order journey is available through the API.
+
+## Deployment
+
+[backend/docs/deployment.md](backend/docs/deployment.md) lists what the host needs, all settings for the evaluation server, and the commands for a backup, the migrations and the first admin (`npm run admin:create`).
 
 ## Production Scripts
 

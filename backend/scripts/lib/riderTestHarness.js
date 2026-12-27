@@ -19,6 +19,7 @@ import { signAccessToken } from '../../src/utils/jwt.js';
 
 env.jwtAccessSecret ||= crypto.randomBytes(32).toString('hex');
 env.jwtRefreshSecret ||= crypto.randomBytes(32).toString('hex');
+env.paymentWebhookSecret ||= crypto.randomBytes(32).toString('hex');
 
 export const RESTAURANT = { latitude: 12.9716, longitude: 77.5946 };
 const METERS_PER_DEGREE_LAT = 111_195;
