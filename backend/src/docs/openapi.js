@@ -204,7 +204,7 @@ const paths = {
       tag: 'Riders',
       summary: 'Send a position',
       roles: 'the rider themselves',
-      description: 'A rider who sends none for 60 seconds is offline and gets no offers. Speed is in km/h.',
+      description: 'A rider who sends none for 60 seconds is offline and gets no offers. Speed is in km/h. The position may also be sent as lat and lng.',
       body: describe(updateRiderLocationSchema.body),
       errors: [400, 404, 503],
     }),

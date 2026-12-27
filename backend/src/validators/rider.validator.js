@@ -19,23 +19,38 @@ export const listRiderOffersSchema = {
   }),
 };
 
+/** Also takes `lat` and `lng`, as the internship brief writes positions. */
+function expandCoordinateNames(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return body;
+  }
+  const { lat, lng, ...rest } = body;
+  // A mix of both spellings is left as it is, so strict() refuses it instead of picking one.
+  const isShortForm =
+    lat !== undefined && lng !== undefined && !('latitude' in body) && !('longitude' in body);
+  return isShortForm ? { ...rest, latitude: lat, longitude: lng } : body;
+}
+
 export const updateRiderLocationSchema = {
   params: riderIdParams,
-  body: z
-    .object({
-      // Geographic bounds are checked by validateCoordinates in the service.
-      latitude: z.number(),
-      longitude: z.number(),
-      heading: z.number().min(0).max(360).nullable().optional(),
-      // Kilometres per hour, matching RiderLocationHistory.speedKmh.
-      speed: z.number().min(0).max(300).nullable().optional(),
-      // When the GPS fix was taken: ISO 8601 or epoch milliseconds. Defaults to arrival time.
-      timestamp: z
-        .union([z.string().datetime({ offset: true }), z.number().int().positive()])
-        .nullable()
-        .optional(),
-    })
-    .strict(),
+  body: z.preprocess(
+    expandCoordinateNames,
+    z
+      .object({
+        // Geographic bounds are checked by validateCoordinates in the service.
+        latitude: z.number(),
+        longitude: z.number(),
+        heading: z.number().min(0).max(360).nullable().optional(),
+        // Kilometres per hour, matching RiderLocationHistory.speedKmh.
+        speed: z.number().min(0).max(300).nullable().optional(),
+        // When the GPS fix was taken: ISO 8601 or epoch milliseconds. Defaults to arrival time.
+        timestamp: z
+          .union([z.string().datetime({ offset: true }), z.number().int().positive()])
+          .nullable()
+          .optional(),
+      })
+      .strict(),
+  ),
 };
 
 export const updateRiderAvailabilitySchema = {

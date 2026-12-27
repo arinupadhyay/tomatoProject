@@ -58,7 +58,7 @@ curl -X POST http://localhost:5000/api/support/ask \
 ```
 
 - `source` is `AI` or `DETERMINISTIC`.
-- `facts` holds the data behind the answer: `riderLocation`, `eta`, `firstEstimatedDeliveryAt`, `payment`, `refunds` or `cancellation`, and only those the answer used. `location` is `null` unless it is fresh.
+- `facts` holds the data behind the answer: `riderLocation`, `eta`, `firstEstimatedDeliveryAt`, `delay`, `payment`, `refunds` or `cancellation`, and only those the answer used. `location` is `null` unless it is fresh.
 - `needsClarification` is `true` when the customer should choose an order or rephrase. If an order is needed, `recentOrders` lists up to five of the customer's own, each with `orderId`, `orderNumber`, `restaurantName`, `status` and `placedAt`.
 
 ## Intents
@@ -67,13 +67,34 @@ curl -X POST http://localhost:5000/api/support/ask \
 | --- | --- | --- |
 | `ORDER_STATUS` | Where is my order? | Order status and times, ETA |
 | `RIDER_LOCATION` | Where is my rider? | Live tracking position and its age |
-| `DELIVERY_DELAY` | Why is my delivery late? | Current ETA or delivery time against the first estimate |
+| `DELIVERY_DELAY` | Why is my delivery late? | Current ETA or delivery time against the first estimate, and the step that ran over most |
 | `ETA` | When will my order arrive? | The same ETA that live tracking shows |
 | `PAYMENT` | What happened to my payment? | Payment and refund records |
 | `CANCELLATION` | Why was my order cancelled? | Who cancelled it, when, the recorded reason and any refund |
 | `RESTAURANT_STATUS` | Has the restaurant accepted my order? | Acceptance and ready times |
 | `GENERAL_SUPPORT` | I need help | What this endpoint can do |
 | `UNKNOWN` | Anything else | Asks the customer to rephrase |
+
+## Delay reasons
+
+A delay answer also classifies the delay, in `facts.delay`:
+
+```json
+{ "isLate": true, "minutesLate": 12, "reason": "RIDER_SEARCH", "overrunMinutes": 9 }
+```
+
+Each step's recorded duration is compared with the plan behind the first estimate. The step that ran over most is the reason:
+
+| `reason` | Measured step |
+| --- | --- |
+| `RESTAURANT_ACCEPTANCE` | From confirmation until the restaurant accepted |
+| `FOOD_PREPARATION` | From acceptance until the food was ready |
+| `RIDER_SEARCH` | From ready until a rider accepted |
+| `RIDER_PICKUP` | From the rider's acceptance until pickup |
+| `RIDER_TRAVEL` | From pickup until delivery, or until the current ETA |
+| `UNKNOWN` | No step ran over by a minute or more, or no plan is stored |
+
+A step that hasn't ended counts up to now. `reason` and `overrunMinutes` are `null` when the order isn't late, and `delay` is `null` when there is no first estimate to compare with, or the order is unpaid or cancelled.
 
 ## Errors
 
@@ -116,7 +137,7 @@ To add a provider, implement `completeJson` from `src/ai/aiProvider.interface.js
 
 - Each question is answered on its own. There is no conversation history and no handover to a person.
 - Answers are in English. Without AI, only English keywords are recognised.
-- No delay reason is stored anywhere, so an answer can say that an order is late but not why.
+- A delay reason names the step that took too long, not what caused it, such as traffic or a busy kitchen. It is worked out when asked and isn't stored, and there is no list of delays for operations yet.
 - It can't tell whether a rider has stopped moving, only when their position was last updated.
 - Collecting cash is not recorded, so cash on delivery answers only say that no online payment was taken.
 - Order numbers typed in the question are ignored. Only `orderId` selects an order.

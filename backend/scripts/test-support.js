@@ -351,6 +351,65 @@ await runWithHarness(
       assert.match((await ask(question, unknown)).answer, /can't tell whether this order is late/);
     });
 
+    await test('a delay is put down to the step that ran over most', async () => {
+      const startedAt = Date.now();
+      const at = (minutes) => new Date(startedAt + minutes * 60_000);
+      const plan = {
+        estimatedDeliveryAt: at(-1),
+        etaMinutes: 27,
+        remainingPrepSeconds: 600,
+        dispatchAllowanceSeconds: 300,
+        pickupBufferSeconds: 120,
+        restaurantToCustomerSeconds: 600,
+        etaSource: 'TEST',
+        routeSource: 'TEST',
+        triggerStatus: 'CONFIRMED',
+        orderVersion: 1,
+        isInitial: true,
+        calculatedAt: at(-60),
+      };
+      const times = (confirmedAt, preparingAt, readyAt, assignedAt, pickedUpAt, deliveredAt) =>
+        Object.fromEntries(
+          Object.entries({ confirmedAt, preparingAt, readyAt, assignedAt, pickedUpAt, deliveredAt })
+            .filter(([, minutes]) => minutes !== undefined)
+            .map(([field, minutes]) => [field, at(minutes)]),
+        );
+      const cases = [
+        ['RESTAURANT_ACCEPTANCE', 30, /restaurant to accept it: 30 minutes/, 'CONFIRMED', times(-30)],
+        ['FOOD_PREPARATION', 19, /preparing the food: 19 minutes/, 'PREPARING', times(-30, -29)],
+        ['RIDER_SEARCH', 14, /finding a rider: 14 minutes/, 'SEARCHING_RIDER', times(-30, -29, -19)],
+        ['RIDER_PICKUP', 18, /collecting it from the restaurant: 18 minutes/, 'DELIVERED', times(-60, -60, -50, -48, -28, -20)],
+        ['RIDER_TRAVEL', 20, /trip to your address: 20 minutes/, 'DELIVERED', times(-60, -60, -50, -48, -46, -16)],
+        ['UNKNOWN', null, /do not give a reason/, 'DELIVERED', times(-60, -60, -50, -48, -46, -40)],
+      ];
+      for (const [reason, overrunMinutes, pattern, status, fields] of cases) {
+        const order = await createOrder(status, {
+          initialEstimatedDeliveryAt: at(reason === 'UNKNOWN' ? -45 : -25),
+          etaHistory: { create: plan },
+          ...fields,
+        });
+        const { answer, facts } = await ask('Why is my order late?', order);
+        assert.match(answer, pattern, reason);
+        const { isLate, minutesLate, ...rest } = facts.delay;
+        assert.ok(isLate && minutesLate > 0, reason);
+        assert.deepEqual(rest, { reason, overrunMinutes }, reason);
+      }
+
+      const onTime = await createOrder('SEARCHING_RIDER', {
+        initialEstimatedDeliveryAt: at(30),
+        etaHistory: { create: plan },
+        ...times(-30, -29, -19),
+      });
+      assert.deepEqual((await ask('Why is it late?', onTime)).facts.delay, {
+        isLate: false,
+        minutesLate: 0,
+        reason: null,
+        overrunMinutes: null,
+      });
+      const cancelled = await createOrder('CANCELLED', { initialEstimatedDeliveryAt: at(-25) });
+      assert.equal((await ask('Why is it late?', cancelled)).facts.delay, null);
+    });
+
     await test('payment answers match the payment record', async () => {
       const cases = [
         ['PENDING', /pending\. We have no confirmation yet/],

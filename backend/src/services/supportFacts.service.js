@@ -1,5 +1,6 @@
 import { getPrismaClient } from '../config/mysql.js';
 import { AppError } from '../utils/AppError.js';
+import { DELAY_REASON, assessDelay } from '../utils/deliveryDelay.js';
 import { computeDistanceMeters } from '../utils/orderPricing.js';
 import { ORDER_STATUS, isTerminalOrderStatus } from '../utils/orderStateMachine.js';
 import { SUPPORT_INTENT } from '../utils/supportIntent.js';
@@ -26,11 +27,29 @@ export async function loadOrderContext({ orderId, auth, now = new Date() }) {
     const tracking = await getTracking({ orderId, auth });
     // Read separately, so an order that moved on in between would contradict itself.
     if (order.status === tracking.status) {
-      const { initialEstimatedDeliveryAt } = await getPrismaClient().order.findFirstOrThrow({
-        where: { id: orderId, customerId: auth.userId },
-        select: { initialEstimatedDeliveryAt: true },
-      });
-      return { order, tracking, firstEstimate: initialEstimatedDeliveryAt, now };
+      const { initialEstimatedDeliveryAt: firstEstimate, etaHistory } =
+        await getPrismaClient().order.findFirstOrThrow({
+          where: { id: orderId, customerId: auth.userId },
+          select: {
+            initialEstimatedDeliveryAt: true,
+            // How long each step was expected to take when the first estimate was made.
+            etaHistory: {
+              where: { isInitial: true },
+              take: 1,
+              select: {
+                remainingPrepSeconds: true,
+                dispatchAllowanceSeconds: true,
+                riderToRestaurantSeconds: true,
+                pickupBufferSeconds: true,
+                restaurantToCustomerSeconds: true,
+              },
+            },
+          },
+        });
+      const { status, progress, eta } = tracking;
+      const [plan] = etaHistory;
+      const delay = assessDelay({ status, progress, eta, firstEstimate, plan, now });
+      return { order, tracking, firstEstimate, delay, now };
     }
   }
   throw new AppError(
@@ -158,7 +177,22 @@ function etaStatement({ order, tracking }) {
   );
 }
 
-function delayStatement({ order, tracking, firstEstimate, now }) {
+const DELAY_REASON_TEXT = {
+  [DELAY_REASON.RESTAURANT_ACCEPTANCE]: 'waiting for the restaurant to accept it',
+  [DELAY_REASON.FOOD_PREPARATION]: 'preparing the food',
+  [DELAY_REASON.RIDER_SEARCH]: 'finding a rider',
+  [DELAY_REASON.RIDER_PICKUP]: 'collecting it from the restaurant',
+  [DELAY_REASON.RIDER_TRAVEL]: 'the trip to your address',
+};
+
+function delayReasonText({ reason, overrunMinutes }) {
+  const step = DELAY_REASON_TEXT[reason];
+  return step
+    ? `The main reason in our records is ${step}: ${plural(overrunMinutes, 'minute')} longer than planned.`
+    : 'Our records do not give a reason for the delay.';
+}
+
+function delayStatement({ order, tracking, firstEstimate, delay }) {
   if (order.status === ORDER_STATUS.PENDING_PAYMENT) {
     return 'There is no delivery time to compare with, because the order is not confirmed yet.';
   }
@@ -169,24 +203,19 @@ function delayStatement({ order, tracking, firstEstimate, now }) {
     return "I can't tell whether this order is late, because no first estimate was recorded.";
   }
   const first = formatTime(firstEstimate);
-  const minutesLate = (value) => Math.floor((new Date(value) - firstEstimate) / 60_000);
-  const noReason = 'Our records do not give a reason for the delay.';
-
   if (order.status === ORDER_STATUS.DELIVERED) {
-    if (!order.deliveredAt) return `The first estimate was ${first}.`;
-    const late = minutesLate(order.deliveredAt);
-    return late > 0
-      ? `It arrived ${plural(late, 'minute')} after the first estimate of ${first}. ${noReason}`
+    if (!delay) return `The first estimate was ${first}.`;
+    return delay.isLate
+      ? `It arrived ${plural(delay.minutesLate, 'minute')} after the first estimate of ${first}. ${delayReasonText(delay)}`
       : `It arrived by the first estimate of ${first}.`;
   }
   if (tracking.eta.isAvailable) {
-    const late = minutesLate(tracking.eta.estimatedDeliveryAt);
-    return late > 0
-      ? `The current estimate is ${plural(late, 'minute')} later than the first estimate of ${first}. ${noReason}`
+    return delay.isLate
+      ? `The current estimate is ${plural(delay.minutesLate, 'minute')} later than the first estimate of ${first}. ${delayReasonText(delay)}`
       : `The current estimate is not later than the first estimate of ${first}.`;
   }
-  return now > firstEstimate
-    ? `The first estimate of ${first} has passed, so this order is late. ${noReason}`
+  return delay.isLate
+    ? `The first estimate of ${first} has passed, so this order is late. ${delayReasonText(delay)}`
     : `The first estimate was ${first}, which has not passed yet.`;
 }
 
@@ -365,7 +394,7 @@ export function planAnswers(statements, context) {
 }
 
 /** The structured data behind the statements that were used, and nothing else. */
-export function selectFacts({ order, tracking, firstEstimate }, usedIds) {
+export function selectFacts({ order, tracking, firstEstimate, delay }, usedIds) {
   const uses = (...ids) => ids.some((id) => usedIds.includes(id));
   const facts = {};
   if (uses('RIDER_LOCATION')) {
@@ -382,6 +411,7 @@ export function selectFacts({ order, tracking, firstEstimate }, usedIds) {
   }
   if (uses('DELIVERY_DELAY')) {
     facts.firstEstimatedDeliveryAt = firstEstimate;
+    facts.delay = delay;
   }
   if (uses('PAYMENT', 'REFUND')) {
     const [payment] = order.payments;

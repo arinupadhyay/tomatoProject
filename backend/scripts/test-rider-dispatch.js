@@ -95,6 +95,10 @@ await runWithHarness(
       assert.equal((await send({ latitude: 89, longitude: 77 })).code, 'INVALID_COORDINATES');
       assert.equal((await send({ longitude: 77 })).code, 'VALIDATION_ERROR');
       assert.equal((await send({ latitude: '12', longitude: 77 })).code, 'VALIDATION_ERROR');
+      for (const body of [{ lat: 12 }, { lat: 12, longitude: 77 }, { ...RESTAURANT, lat: 12, lng: 77 }]) {
+        assert.equal((await send(body)).code, 'VALIDATION_ERROR', JSON.stringify(body));
+      }
+      assert.equal((await send({ lat: 91, lng: 77 })).code, 'INVALID_COORDINATES');
       assert.equal((await send({ ...RESTAURANT, heading: 361 })).code, 'VALIDATION_ERROR');
       assert.equal((await send({ ...RESTAURANT, speed: -1 })).code, 'VALIDATION_ERROR');
       assert.equal((await send({ ...RESTAURANT, timestamp: 'yesterday' })).code, 'VALIDATION_ERROR');

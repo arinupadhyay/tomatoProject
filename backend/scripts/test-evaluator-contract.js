@@ -280,6 +280,17 @@ async function runTests(prisma) {
     });
     assert.equal(position.status, 200, JSON.stringify(position.json));
     await waitFor(() => events.includes('event: location') && events.includes('26.761'), 'the position event');
+    // The brief writes positions as lat and lng.
+    const short = await call('POST', `/api/riders/${rider.id}/location`, {
+      token: rider.token,
+      body: { lat: 26.762, lng: 83.375 },
+    });
+    assert.equal(short.status, 200, JSON.stringify(short.json));
+    assert.deepEqual(
+      [short.json.data.location.latitude, short.json.data.location.longitude],
+      [26.762, 83.375],
+    );
+    await waitFor(() => events.includes('26.762'), 'the second position event');
     for (const status of ['PICKED_UP', 'DELIVERED']) {
       const res = await setStatus(order.id, rider, status);
       assert.deepEqual([res.status, res.json.id, res.json.status], [200, order.id, status]);
