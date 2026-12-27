@@ -36,7 +36,6 @@ const INVALID_METHODS = [
   'BITCOIN',
   '',
   null,
-  undefined,
   ['NETBANKING'],
 ];
 
@@ -80,6 +79,8 @@ function runValidatorTests() {
     assert.equal(result.success, true, `${input} must be accepted`);
     assert.equal(result.data.paymentMethod, expected);
   }
+  // Left out, the method is UPI. A null or unknown one is still refused below.
+  assert.equal(parse(undefined).data?.paymentMethod, 'UPI');
   for (const input of INVALID_METHODS) {
     assert.equal(parse(input).success, false, `${JSON.stringify(input)} must be rejected`);
   }
