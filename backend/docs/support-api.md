@@ -81,7 +81,7 @@ curl -X POST http://localhost:5000/api/support/ask \
 
 ## Tools
 
-Every sentence about an order comes from one of these read-only tools, in `src/services/supportTools.service.js`. With AI, Claude calls them through the Messages API's tool use and gets the results back. Without AI, the intent found by keywords decides which ones run.
+Every sentence about an order comes from one of these read-only tools, in `src/services/supportTools.service.js`. With AI, the model calls them through the Messages API's tool use and gets the results back. Without AI, the intent found by keywords decides which ones run.
 
 | Tool | Returns the statements |
 | --- | --- |
@@ -186,7 +186,7 @@ So instructions hidden in a question can't change a fact, reach another customer
 | --- | --- | --- |
 | `SUPPORT_RATE_LIMIT_PER_MIN` | `10` | Questions per customer per minute |
 | `AI_SUPPORT_PROVIDER` | `none` | `none` or `anthropic` |
-| `AI_SUPPORT_MODEL` | *(empty)* | Claude model ID. Required to use AI |
+| `AI_SUPPORT_MODEL` | *(empty)* | Model ID of the provider. Required to use AI |
 | `ANTHROPIC_API_KEY` | *(empty)* | Required to use AI |
 | `AI_SUPPORT_TIMEOUT_MS` | `10000` | Longest wait for the provider, all tool calls included, 500 to 20000 |
 

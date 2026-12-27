@@ -130,7 +130,7 @@ cp frontend/.env.example frontend/.env
 | `API_RATE_LIMIT_PER_MIN` | Requests per minute from one IP address, all endpoints together (10 to 100000) | `6000` |
 | `SUPPORT_RATE_LIMIT_PER_MIN` | Support questions per customer per minute | `10` |
 | `AI_SUPPORT_PROVIDER` | AI wording for support answers (`none`, `anthropic`) | `none` |
-| `AI_SUPPORT_MODEL` | Claude model ID, required to use AI | *(empty — AI off)* |
+| `AI_SUPPORT_MODEL` | Model ID of the AI provider, required to use AI | *(empty — AI off)* |
 | `ANTHROPIC_API_KEY` | Anthropic API key, required to use AI | *(empty — AI off)* |
 | `AI_SUPPORT_TIMEOUT_MS` | Longest wait for the AI provider | `10000` |
 
@@ -258,7 +258,7 @@ Invoke-RestMethod -Method Post http://localhost:5000/api/support/ask `
 
 The response is shortened here. Intents are `ORDER_STATUS`, `RIDER_LOCATION`, `DELIVERY_DELAY`, `ETA`, `PAYMENT`, `CANCELLATION`, `RESTAURANT_STATUS`, `GENERAL_SUPPORT` and `UNKNOWN`.
 
-Every fact is looked up by a read-only tool, such as `get_order_status` or `get_delay_reason`, and `toolCalls` names the ones used. It works without an AI provider: keywords choose the intent and with it the tools. With `AI_SUPPORT_PROVIDER=anthropic`, a model and a key, Claude calls the tools and chooses the intent and the connecting words, but every fact is still a sentence written by the backend. If the AI fails, the answer falls back to the version without AI.
+Every fact is looked up by a read-only tool, such as `get_order_status` or `get_delay_reason`, and `toolCalls` names the ones used. It works without an AI provider: keywords choose the intent and with it the tools. With `AI_SUPPORT_PROVIDER=anthropic`, a model and a key, the model calls the tools and chooses the intent and the connecting words, but every fact is still a sentence written by the backend. If the AI fails, the answer falls back to the version without AI.
 
 See [backend/docs/support-api.md](backend/docs/support-api.md) for all fields, errors, privacy notes and limitations.
 

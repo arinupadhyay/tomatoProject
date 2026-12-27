@@ -32,7 +32,7 @@ function parseJsonReply(reply) {
   }
 }
 
-/** Claude Messages API over fetch, like the Google Routes adapter, so no SDK is needed. */
+/** Anthropic Messages API over fetch, like the Google Routes adapter, so no SDK is needed. */
 export class AnthropicAdapter {
   constructor({ fetchImpl = (...args) => fetch(...args), config = env } = {}) {
     this.fetchImpl = fetchImpl;
