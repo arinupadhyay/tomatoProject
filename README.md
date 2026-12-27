@@ -132,7 +132,7 @@ cp frontend/.env.example frontend/.env
 | `AI_SUPPORT_PROVIDER` | AI wording for support answers (`none`, `anthropic`) | `none` |
 | `AI_SUPPORT_MODEL` | Claude model ID, required to use AI | *(empty — AI off)* |
 | `ANTHROPIC_API_KEY` | Anthropic API key, required to use AI | *(empty — AI off)* |
-| `AI_SUPPORT_TIMEOUT_MS` | Longest wait for the AI provider | `5000` |
+| `AI_SUPPORT_TIMEOUT_MS` | Longest wait for the AI provider | `10000` |
 
 The remaining worker, ETA and tracking settings are explained in [backend/.env.example](backend/.env.example).
 
@@ -248,6 +248,7 @@ Invoke-RestMethod -Method Post http://localhost:5000/api/support/ask `
       "intent": "ETA",
       "answer": "A reliable arrival time is currently unavailable because the rider's last position is too old. Order TM-MJN2K1-A1B2C3 has a rider assigned. Your rider, Asha, has not picked it up yet.",
       "source": "DETERMINISTIC",
+      "toolCalls": ["get_order_status", "get_eta"],
       "needsClarification": false
     }
   }
@@ -256,7 +257,7 @@ Invoke-RestMethod -Method Post http://localhost:5000/api/support/ask `
 
 The response is shortened here. Intents are `ORDER_STATUS`, `RIDER_LOCATION`, `DELIVERY_DELAY`, `ETA`, `PAYMENT`, `CANCELLATION`, `RESTAURANT_STATUS`, `GENERAL_SUPPORT` and `UNKNOWN`.
 
-It works without an AI provider: keywords choose the intent and the backend writes the answer. With `AI_SUPPORT_PROVIDER=anthropic`, a model and a key, Claude chooses the intent and the connecting words, but every fact is still a sentence written by the backend. If the AI fails, the answer falls back to the version without AI.
+Every fact is looked up by a read-only tool, such as `get_order_status` or `get_delay_reason`, and `toolCalls` names the ones used. It works without an AI provider: keywords choose the intent and with it the tools. With `AI_SUPPORT_PROVIDER=anthropic`, a model and a key, Claude calls the tools and chooses the intent and the connecting words, but every fact is still a sentence written by the backend. If the AI fails, the answer falls back to the version without AI.
 
 See [backend/docs/support-api.md](backend/docs/support-api.md) for all fields, errors, privacy notes and limitations.
 

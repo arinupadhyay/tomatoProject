@@ -2,7 +2,11 @@ import { getPrismaClient } from '../config/mysql.js';
 import { AppError } from '../utils/AppError.js';
 import { DELAY_REASON, assessDelay } from '../utils/deliveryDelay.js';
 import { computeDistanceMeters } from '../utils/orderPricing.js';
-import { ORDER_STATUS, isTerminalOrderStatus } from '../utils/orderStateMachine.js';
+import {
+  ORDER_STATUS,
+  TERMINAL_ORDER_STATUSES,
+  isTerminalOrderStatus,
+} from '../utils/orderStateMachine.js';
 import { SUPPORT_INTENT } from '../utils/supportIntent.js';
 import { DEFAULT_RESTAURANT_TIMEZONE } from './discovery.service.js';
 import { ETA_REASON } from './liveEta.service.js';
@@ -57,6 +61,30 @@ export async function loadOrderContext({ orderId, auth, now = new Date() }) {
     503,
     'SUPPORT_DATA_UNAVAILABLE',
   );
+}
+
+const LIVE_INTENTS = new Set([
+  SUPPORT_INTENT.ORDER_STATUS,
+  SUPPORT_INTENT.RIDER_LOCATION,
+  SUPPORT_INTENT.DELIVERY_DELAY,
+  SUPPORT_INTENT.ETA,
+  SUPPORT_INTENT.RESTAURANT_STATUS,
+]);
+
+/**
+ * The order a question without an order ID can only be about: the customer's one unfinished order,
+ * if they ask how an order is going. Otherwise null, and they are asked to choose.
+ */
+export async function findMeantOrderId({ intent, auth }) {
+  if (!LIVE_INTENTS.has(intent)) {
+    return null;
+  }
+  const open = await getPrismaClient().order.findMany({
+    where: { customerId: auth.userId, status: { notIn: [...TERMINAL_ORDER_STATUSES] } },
+    select: { id: true },
+    take: 2,
+  });
+  return open.length === 1 ? open[0].id : null;
 }
 
 export async function loadRecentOrders({ auth }) {

@@ -1,7 +1,10 @@
 /**
  * Provider-independent contract for text AI. A provider has one method:
  *
- *   completeJson({ system, input, schema, signal }) -> Promise<object>
+ *   completeJson({ system, input, schema, tools, callTool, signal }) -> Promise<object>
+ *
+ * `tools` lists { name, description } of tools without arguments. Whenever the model asks for one,
+ * the provider passes the result of `callTool(name)` back to it; null means there is no such tool.
  *
  * It returns the parsed JSON reply or throws AiProviderError. Callers must still check the reply:
  * a provider's output is untrusted, whatever schema was requested.

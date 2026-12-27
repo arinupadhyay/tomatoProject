@@ -50,12 +50,20 @@ const routing = {
 };
 registerRoutingProvider('mock_routing', routing);
 
-/** Stands in for the AI provider. Set `reply` to a value, or to a function of the request. */
+/**
+ * Stands in for the AI provider. Set `reply` to a value, or to a function of the request. It calls
+ * every tool first, or only those in `toolNames`, and keeps what they returned in `results`.
+ */
 const ai = {
   calls: [],
+  results: {},
+  toolNames: null,
   reply: null,
   async completeJson(request) {
     this.calls.push(request);
+    for (const name of this.toolNames ?? request.tools.map((tool) => tool.name)) {
+      this.results[name] = request.callTool(name);
+    }
     return typeof this.reply === 'function' ? this.reply(request) : this.reply;
   },
 };
@@ -104,7 +112,7 @@ await runWithHarness(
     async function test(name, fn) {
       await baseTest(name, async () => {
         Object.assign(env, DEFAULTS);
-        Object.assign(ai, { calls: [], reply: null });
+        Object.assign(ai, { calls: [], results: {}, toolNames: null, reply: null });
         routing.failure = null;
         await fn();
       });
@@ -149,9 +157,10 @@ await runWithHarness(
       assert.equal(res.headers.get('cache-control'), 'no-store');
       const { support } = res.json.data;
       assert.deepEqual(Object.keys(support), [
-        'intent', 'answer', 'source', 'needsClarification', 'order', 'facts', 'recentOrders',
-        'answeredAt',
+        'intent', 'answer', 'source', 'toolCalls', 'needsClarification', 'order', 'facts',
+        'recentOrders', 'answeredAt',
       ]);
+      assert.deepEqual(support.toolCalls, ['get_order_status', 'get_eta']);
       assert.equal(support.intent, 'ORDER_STATUS');
       assert.equal(support.source, 'DETERMINISTIC');
       assert.equal(support.needsClarification, false);
@@ -190,7 +199,36 @@ await runWithHarness(
       assert.match(answer, /no orders on your account/);
     });
 
+    await test('without an order ID, the only unfinished order is the one that is meant', async () => {
+      await createOrder('DELIVERED', { deliveredAt: new Date() });
+      const open = await createOrder('PREPARING', { preparingAt: new Date() });
+      const support = await ask('Where is my order?');
+      assert.equal(support.order.orderId, open.id);
+      assert.match(support.answer, new RegExp(`${open.orderNumber} is being prepared`));
+      assert.equal(support.needsClarification, false);
+      // A payment or cancellation question can be about the finished order just as well.
+      for (const question of ['Where is my refund?', 'Why was my order cancelled?']) {
+        const unclear = await ask(question);
+        assert.deepEqual([unclear.order, unclear.recentOrders.length], [null, 2], question);
+        assert.deepEqual(unclear.toolCalls, ['list_recent_orders']);
+      }
+      const other = await createActor('CUSTOMER');
+      assert.equal((await ask('Where is my order?', null, other)).order, null);
+    });
+
+    await test('question and order_id are accepted as names, but not both spellings at once', async () => {
+      const order = await createOrder('CONFIRMED');
+      const res = await post({ question: 'Where is my order?', order_id: order.id });
+      assert.equal(res.status, 200, JSON.stringify(res.json));
+      assert.equal(res.json.data.support.order.orderId, order.id);
+      for (const extra of [{ message: 'Hi' }, { orderId: order.id }]) {
+        const both = await post({ question: 'Hi', order_id: order.id, ...extra });
+        assert.deepEqual(outcome(both), [400, 'VALIDATION_ERROR']);
+      }
+    });
+
     await test('an order question without an order ID asks which order is meant', async () => {
+      const older = await createOrder('CONFIRMED', { createdAt: new Date(Date.now() - 60_000) });
       const order = await createOrder('CONFIRMED');
       const support = await ask('When will my order arrive?');
       assert.equal(support.intent, 'ETA');
@@ -200,6 +238,7 @@ await runWithHarness(
       assert.match(support.answer, /Which order do you mean/);
       assert.deepEqual(support.recentOrders.map((o) => [o.orderId, o.status]), [
         [order.id, 'CONFIRMED'],
+        [older.id, 'CONFIRMED'],
       ]);
     });
 
@@ -522,12 +561,34 @@ await runWithHarness(
 
       const [{ input, system }] = ai.calls;
       assert.equal(input.customerMessage, 'Kahan hai mera khana, and did I pay?');
-      assert.match(input.statements.ORDER_STATUS, /is being prepared/);
+      assert.deepEqual(Object.keys(input), ['customerMessage'], 'facts only come from tools');
+      const [status] = ai.results.get_order_status.statements;
+      assert.match(status.text, /is being prepared/);
+      assert.deepEqual([status.id, status.requiredFor.includes('ORDER_STATUS')], ['ORDER_STATUS', true]);
+      assert.equal(ai.results.get_eta.statements[0].id, 'ETA');
       assert.ok(!system.includes('Kahan'), 'the question must stay out of the system prompt');
-      const sent = JSON.stringify(input);
+      const sent = JSON.stringify([input, ai.results]);
       for (const secret of [customer.userId, customer.token, order.id, '10 MG Road', 'test-key']) {
         assert.ok(!sent.includes(secret), 'personal data must not be sent');
       }
+    });
+
+    await test('an AI answer can only use what its tool calls looked up', async () => {
+      const order = await createOrder('PREPARING');
+      const reply = { intent: 'ORDER_STATUS', answer: '[[ORDER_STATUS]] [[ETA]]' };
+      useAi(reply);
+      ai.toolNames = ['get_order_status', 'get_eta'];
+      const looked = await ask('Where is my order?', order);
+      assert.deepEqual([looked.source, looked.toolCalls], ['AI', ai.toolNames]);
+
+      for (const names of [[], ['get_order_status'], ['get_payment', 'get_secret']]) {
+        useAi(reply);
+        ai.toolNames = names;
+        const support = await ask('Where is my order?', order);
+        assert.equal(support.source, 'DETERMINISTIC', names.join());
+        assert.deepEqual(support.toolCalls, ['get_order_status', 'get_eta']);
+      }
+      assert.equal(ai.results.get_secret, null);
     });
 
     // renderAiReply directly, with one intent that needs two statements.
@@ -681,6 +742,8 @@ await runWithHarness(
       assert.deepEqual(request.body.output_config.format, { type: 'json_schema', schema: args.schema });
       assert.deepEqual(request.body.messages, [{ role: 'user', content: '{"customerMessage":"Q"}' }]);
 
+      assert.equal(request.body.tools, undefined);
+
       const failures = [
         [respondWith(200, { ...finished, stop_reason: 'refusal' }), 'AI_INCOMPLETE'],
         [respondWith(200, { ...finished, stop_reason: 'max_tokens' }), 'AI_INCOMPLETE'],
@@ -697,6 +760,65 @@ await runWithHarness(
           .completeJson({ ...args, signal: AbortSignal.abort() }),
         (err) => err.code === 'AI_TIMEOUT',
       );
+    });
+
+    await test('the Anthropic adapter runs the tools the model asks for', async () => {
+      const sent = [];
+      const called = [];
+      const adapterFor = (replies) =>
+        new AnthropicAdapter({
+          config: { anthropicApiKey: 'k', aiSupportModel: 'm' },
+          fetchImpl: async (_, init) => {
+            sent.push(JSON.parse(init.body));
+            return Response.json(replies[Math.min(sent.length, replies.length) - 1]);
+          },
+        });
+      const toolUse = {
+        stop_reason: 'tool_use',
+        content: [
+          { type: 'thinking', thinking: '', signature: 's' },
+          { type: 'tool_use', id: 't1', name: 'get_eta', input: {} },
+          { type: 'tool_use', id: 't2', name: 'get_secret', input: {} },
+        ],
+      };
+      const args = {
+        system: 'S',
+        input: { customerMessage: 'Q' },
+        schema: { type: 'object' },
+        tools: [{ name: 'get_eta', description: 'D' }],
+        callTool: (name) => {
+          called.push(name);
+          return name === 'get_eta' ? { statements: ['soon'] } : null;
+        },
+      };
+      const done = { stop_reason: 'end_turn', content: [{ type: 'text', text: '{"intent":"ETA"}' }] };
+      assert.deepEqual(await adapterFor([toolUse, done]).completeJson(args), { intent: 'ETA' });
+      assert.deepEqual(called, ['get_eta', 'get_secret']);
+      const [first, second] = sent;
+      assert.deepEqual(first.tools, [
+        {
+          name: 'get_eta',
+          description: 'D',
+          strict: true,
+          input_schema: { type: 'object', properties: {}, required: [], additionalProperties: false },
+        },
+      ]);
+      assert.deepEqual(second.messages.slice(0, 2), [...first.messages, { role: 'assistant', content: toolUse.content }]);
+      assert.deepEqual(second.messages[2], {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 't1', content: '{"statements":["soon"]}' },
+          { type: 'tool_result', tool_use_id: 't2', content: '{"error":"There is no such tool."}', is_error: true },
+        ],
+      });
+
+      sent.length = 0;
+      await assert.rejects(adapterFor([toolUse]).completeJson(args), (err) => err.code === 'AI_INCOMPLETE');
+      assert.equal(sent.length, 5, 'a model that only calls tools is stopped');
+      called.length = 0;
+      const unfinished = { ...toolUse, stop_reason: 'max_tokens' };
+      await assert.rejects(adapterFor([unfinished]).completeJson(args), (err) => err.code === 'AI_INCOMPLETE');
+      assert.deepEqual(called, [], 'tools of an unfinished reply must not run');
     });
 
     // --- Safety ----------------------------------------------------------------------------

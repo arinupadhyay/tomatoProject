@@ -240,7 +240,7 @@ export const env = {
   aiSupportProvider: parseAiSupportProvider(process.env.AI_SUPPORT_PROVIDER),
   aiSupportModel: process.env.AI_SUPPORT_MODEL?.trim() || '',
   anthropicApiKey: process.env.ANTHROPIC_API_KEY?.trim() || '',
-  aiSupportTimeoutMs: parseBoundedInt(process.env.AI_SUPPORT_TIMEOUT_MS, 5000, {
+  aiSupportTimeoutMs: parseBoundedInt(process.env.AI_SUPPORT_TIMEOUT_MS, 10_000, {
     min: 500,
     max: 20000,
     name: 'AI_SUPPORT_TIMEOUT_MS',

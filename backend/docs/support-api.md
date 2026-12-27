@@ -8,10 +8,12 @@ Needs a customer's access token: `Authorization: Bearer <accessToken>`, with `CU
 
 | Field | Required | Rules |
 | --- | --- | --- |
-| `message` | yes | The question, 1 to 500 characters after trimming |
-| `orderId` | no | UUID of one of the customer's own orders. Without it, a question about an order gets a request to choose one |
+| `message` | yes | The question, 1 to 500 characters after trimming. `question` also works |
+| `orderId` | no | UUID of one of the customer's own orders. `order_id` also works. See below for a question without it |
 
-Any other field is refused.
+Any other field is refused, and so are both spellings of one field together.
+
+Without an order ID, a question about how an order is going (status, rider, delay, arrival or restaurant) is about the customer's unfinished order if there is exactly one. The answer names the order it is about. Otherwise, and for payments and cancellations, the customer is asked to choose.
 
 ```bash
 curl -X POST http://localhost:5000/api/support/ask \
@@ -30,6 +32,7 @@ curl -X POST http://localhost:5000/api/support/ask \
       "intent": "RIDER_LOCATION",
       "answer": "Asha's location was last updated 12 seconds ago. That position is 1.4 km in a straight line from your delivery address. Order TM-MJN2K1-A1B2C3 has been picked up. Your rider, Asha, collected it at 26 Dec, 20:41 IST. I can't contact the rider or tell why they have stopped. Please check the tracking page again in a few minutes.",
       "source": "DETERMINISTIC",
+      "toolCalls": ["get_order_status", "get_rider_location"],
       "needsClarification": false,
       "order": {
         "orderId": "7f0c1f0e-6a55-4d0f-9f0c-0d5a4a1f7c11",
@@ -58,6 +61,7 @@ curl -X POST http://localhost:5000/api/support/ask \
 ```
 
 - `source` is `AI` or `DETERMINISTIC`.
+- `toolCalls` lists the [tools](#tools) that looked up the answer.
 - `facts` holds the data behind the answer: `riderLocation`, `eta`, `firstEstimatedDeliveryAt`, `delay`, `payment`, `refunds` or `cancellation`, and only those the answer used. `location` is `null` unless it is fresh.
 - `needsClarification` is `true` when the customer should choose an order or rephrase. If an order is needed, `recentOrders` lists up to five of the customer's own, each with `orderId`, `orderNumber`, `restaurantName`, `status` and `placedAt`.
 
@@ -74,6 +78,24 @@ curl -X POST http://localhost:5000/api/support/ask \
 | `RESTAURANT_STATUS` | Has the restaurant accepted my order? | Acceptance and ready times |
 | `GENERAL_SUPPORT` | I need help | What this endpoint can do |
 | `UNKNOWN` | Anything else | Asks the customer to rephrase |
+
+## Tools
+
+Every sentence about an order comes from one of these read-only tools, in `src/services/supportTools.service.js`. With AI, Claude calls them through the Messages API's tool use and gets the results back. Without AI, the intent found by keywords decides which ones run.
+
+| Tool | Returns the statements |
+| --- | --- |
+| `get_order_status` | `ORDER_STATUS` |
+| `get_eta` | `ETA` |
+| `get_delay_reason` | `DELIVERY_DELAY` |
+| `get_rider_location` | `RIDER_LOCATION`, `RIDER_HELP` |
+| `get_payment` | `PAYMENT`, `REFUND` |
+| `get_cancellation` | `CANCELLATION`, `CANCEL_HELP` |
+| `get_restaurant_status` | `RESTAURANT_STATUS` |
+| `list_recent_orders` | `CLARIFY_ORDER`. Offered instead of the others when no order is chosen |
+| `get_support_options` | `CAPABILITIES`, `CLARIFY_QUESTION` |
+
+The tools take no arguments. The order is fixed, and its owner checked, before the first call, so no message can point a tool at another order. They read one snapshot of the order, so an answer can't contradict itself.
 
 ## Delay reasons
 
@@ -112,8 +134,8 @@ A step that hasn't ended counts up to now. `reason` and `overrunMinutes` are `nu
 1. The backend reads the order through the same services as `GET /api/orders/:id` and `GET /api/orders/:id/track`, which check ownership first.
 2. It writes every factual sentence itself, for example "Live location is currently unavailable. ...".
 3. Without AI, keywords choose the intent and the answer is the sentences for that intent.
-4. With AI, the provider receives the question and those sentences. It chooses the intent and returns a template such as `I'm sorry about the wait. [[ORDER_STATUS]] [[ETA]]`. The backend fills in the sentences.
-5. The words around the placeholders must come from a short list that can't state a status, time, amount or promise. If a reply uses any other word, leaves out a required sentence or names an unknown one, it is discarded and step 3 is used.
+4. With AI, the provider first receives only the question and the list of tools. It gets the sentences of the tools it calls. Then it chooses the intent and returns a template such as `I'm sorry about the wait. [[ORDER_STATUS]] [[ETA]]`. The backend fills in the sentences.
+5. The words around the placeholders must come from a short list that can't state a status, time, amount or promise. If a reply uses any other word, leaves out a required sentence or names one that no tool call returned, it is discarded and step 3 is used.
 
 So instructions hidden in a question can't change a fact, reach another customer's data or reveal the prompt.
 
@@ -125,13 +147,13 @@ So instructions hidden in a question can't change a fact, reach another customer
 | `AI_SUPPORT_PROVIDER` | `none` | `none` or `anthropic` |
 | `AI_SUPPORT_MODEL` | *(empty)* | Claude model ID. Required to use AI |
 | `ANTHROPIC_API_KEY` | *(empty)* | Required to use AI |
-| `AI_SUPPORT_TIMEOUT_MS` | `5000` | Longest wait for the provider, 500 to 20000 |
+| `AI_SUPPORT_TIMEOUT_MS` | `10000` | Longest wait for the provider, all tool calls included, 500 to 20000 |
 
 The deterministic answer is used when the provider is `none`, when the model or key is missing, and when a request fails, times out or returns something unusable.
 
-With AI on, the customer's question and the sentences about their order go to the provider. Those sentences can include the order number, restaurant name, rider's first name, payment amount and cancellation reason. Addresses, coordinates, phone numbers and account IDs are not added, but a customer may type such details into the question.
+With AI on, the customer's question and the sentences the called tools return go to the provider. Those sentences can include the order number, restaurant name, rider's first name, payment amount and cancellation reason. Addresses, coordinates, phone numbers and account IDs are not added, but a customer may type such details into the question.
 
-To add a provider, implement `completeJson` from `src/ai/aiProvider.interface.js`, register it, and allow its name in `src/config/env.js`.
+To add a provider, implement `completeJson`, including its tool calls, from `src/ai/aiProvider.interface.js`, register it, and allow its name in `src/config/env.js`.
 
 ## Known limitations
 
